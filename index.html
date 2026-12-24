@@ -95,6 +95,7 @@
     let tokenAtualId = null
     let obrPronto = false
     let editorAtivo = null
+    const animacaoGiro = new Map()
 
     async function salvarEstado() {
       localStorage.setItem(META_KEY, JSON.stringify(estado))
@@ -184,8 +185,10 @@
         const disponivel = estado.municoes[arma.tipo] || 0
         if (disponivel <= 0) {
           if (obrPronto) {
-            OBR.notification.show("Carregue a câmara antes de customizar a bala!", "WARNING")
+            OBR.notification.show("Sem munição na mochila para carregar esta câmara!", "WARNING")
           }
+          editorAtivo = { armaId: arma.id, camaraIdx: idx }
+          renderizar()
           return
         }
         estado.municoes[arma.tipo] = disponivel - 1
@@ -195,67 +198,67 @@
         return
       }
 
-      if (editorAtivo && editorAtivo.armaId === arma.id && editorAtivo.camaraIdx === idx) {
-        editorAtivo = null
-      } else {
-        editorAtivo = { armaId: arma.id, camaraIdx: idx }
-      }
+      editorAtivo = { armaId: arma.id, camaraIdx: idx }
       renderizar()
     }
 
-    function criarSvgTambor(arma) {
+    function criarSvgTambor(arma, editandoEstaArma) {
       const cap = arma.capacidade
       const ns = "http://www.w3.org/2000/svg"
       const svg = document.createElementNS(ns, "svg")
       svg.setAttribute("viewBox", "0 0 100 100")
-      svg.setAttribute("class", "w-24 h-24 shrink-0")
+      svg.setAttribute("class", "w-24 h-24 shrink-0 touch-none")
+
+      const marcadorCano = document.createElementNS(ns, "polygon")
+      marcadorCano.setAttribute("points", "45,1 55,1 50,7")
+      marcadorCano.setAttribute("fill", "#f59e0b")
+      svg.append(marcadorCano)
+
+      const grupoTambor = document.createElementNS(ns, "g")
+      grupoTambor.style.transformOrigin = "50px 50px"
 
       const corpo = document.createElementNS(ns, "circle")
       corpo.setAttribute("cx", "50")
       corpo.setAttribute("cy", "50")
-      corpo.setAttribute("r", "44")
+      corpo.setAttribute("r", "41")
       corpo.setAttribute("fill", "#292524")
       corpo.setAttribute("stroke", "#b45309")
       corpo.setAttribute("stroke-width", "3")
-      svg.append(corpo)
+      grupoTambor.append(corpo)
 
       const eixo = document.createElementNS(ns, "circle")
       eixo.setAttribute("cx", "50")
       eixo.setAttribute("cy", "50")
       eixo.setAttribute("r", "8")
       eixo.setAttribute("fill", "#57534e")
-      svg.append(eixo)
+      grupoTambor.append(eixo)
 
-      const raio = cap === 1 ? 0 : 28
-      const raioBala = cap <= 6 ? 8 : cap <= 10 ? 6 : 4.5
+      const raio = cap === 1 ? 0 : 26
+      const raioBala = cap <= 6 ? 7.5 : cap <= 10 ? 5.5 : 4.2
 
       arma.camaras.forEach((bala, idx) => {
         const angulo = (idx / cap) * Math.PI * 2 - Math.PI / 2
         const cx = 50 + Math.cos(angulo) * raio
         const cy = 50 + Math.sin(angulo) * raio
-        const selecionada = editorAtivo && editorAtivo.armaId === arma.id && editorAtivo.camaraIdx === idx
+        const selecionada = editandoEstaArma && editorAtivo && editorAtivo.camaraIdx === idx
 
         const camara = document.createElementNS(ns, "circle")
         camara.setAttribute("cx", cx.toFixed(1))
         camara.setAttribute("cy", cy.toFixed(1))
         camara.setAttribute("r", String(raioBala))
         camara.setAttribute("fill", bala ? bala.cor : "#1c1917")
-        camara.setAttribute("stroke", selecionada ? "#ffffff" : bala ? "#fef3c7" : "#57534e")
-        camara.setAttribute("stroke-width", selecionada ? "2.5" : "1.5")
-        camara.setAttribute("class", "cursor-pointer transition")
+        camara.setAttribute("stroke", selecionada ? "#ffffff" : idx === 0 && !editandoEstaArma ? "#f59e0b" : bala ? "#fef3c7" : "#57534e")
+        camara.setAttribute("stroke-width", selecionada ? "2.5" : idx === 0 && !editandoEstaArma ? "2" : "1.5")
 
-        camara.onclick = () => {
-          if (editorAtivo && editorAtivo.armaId === arma.id) {
+        if (editandoEstaArma) {
+          camara.setAttribute("class", "cursor-pointer transition")
+          camara.onclick = (evento) => {
+            evento.stopPropagation()
             abrirEditorCamara(arma, idx)
-          } else {
-            alternarCamara(arma, idx)
           }
         }
-        camara.oncontextmenu = (e) => {
-          e.preventDefault()
-          abrirEditorCamara(arma, idx)
-        }
-        svg.append(camara)
+
+        grupoTambor.append(camara)
 
         if (bala && bala.efeito) {
           const ponto = document.createElementNS(ns, "circle")
@@ -264,27 +267,107 @@
           ponto.setAttribute("r", String(Math.max(1.8, raioBala * 0.32)))
           ponto.setAttribute("fill", "#0c0a09")
           ponto.setAttribute("class", "pointer-events-none")
-          svg.append(ponto)
+          grupoTambor.append(ponto)
         }
       })
+
+      svg.append(grupoTambor)
+
+      if (animacaoGiro.has(arma.id)) {
+        const anguloInicial = animacaoGiro.get(arma.id)
+        animacaoGiro.delete(arma.id)
+        grupoTambor.style.transition = "none"
+        grupoTambor.style.transform = `rotate(${anguloInicial}deg)`
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            grupoTambor.style.transition = "transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)"
+            grupoTambor.style.transform = "rotate(0deg)"
+          })
+        })
+      }
+
+      if (!editandoEstaArma && cap > 1) {
+        svg.classList.add("cursor-grab", "active:cursor-grabbing")
+        svg.setAttribute("title", "Arraste para girar o tambor")
+
+        let arrastando = false
+        let anguloInicio = 0
+        let deltaAtual = 0
+
+        const calcularAngulo = (evento) => {
+          const rect = svg.getBoundingClientRect()
+          const cx = rect.left + rect.width / 2
+          const cy = rect.top + rect.height / 2
+          return Math.atan2(evento.clientY - cy, evento.clientX - cx) * (180 / Math.PI)
+        }
+
+        svg.onpointerdown = (evento) => {
+          if (evento.button !== 0) return
+          arrastando = true
+          deltaAtual = 0
+          anguloInicio = calcularAngulo(evento)
+          grupoTambor.style.transition = "none"
+          svg.setPointerCapture(evento.pointerId)
+        }
+
+        svg.onpointermove = (evento) => {
+          if (!arrastando) return
+          let diff = calcularAngulo(evento) - anguloInicio
+          while (diff > 180) diff -= 360
+          while (diff < -180) diff += 360
+          deltaAtual = diff
+          grupoTambor.style.transform = `rotate(${deltaAtual}deg)`
+        }
+
+        const finalizarArraste = async (evento) => {
+          if (!arrastando) return
+          arrastando = false
+          if (svg.hasPointerCapture(evento.pointerId)) {
+            svg.releasePointerCapture(evento.pointerId)
+          }
+
+          const passo = 360 / cap
+          const giros = Math.round(deltaAtual / passo)
+
+          if (giros !== 0) {
+            const antigas = [...arma.camaras]
+            arma.camaras = Array.from({ length: cap }, (_, i) => {
+              const origem = (((i - giros) % cap) + cap) % cap
+              return antigas[origem]
+            })
+            const restoVisual = deltaAtual - giros * passo
+            animacaoGiro.set(arma.id, restoVisual)
+            await salvarEstado()
+          } else {
+            grupoTambor.style.transition = "transform 0.18s ease-out"
+            grupoTambor.style.transform = "rotate(0deg)"
+          }
+        }
+
+        svg.onpointerup = finalizarArraste
+        svg.onpointercancel = finalizarArraste
+      }
 
       return svg
     }
 
-    function criarVisualPente(arma) {
+    function criarVisualPente(arma, editandoEstaArma) {
       const box = document.createElement("div")
       box.className = "flex flex-wrap gap-1.5 items-center justify-center w-24 shrink-0 p-1.5 bg-stone-950 rounded border border-stone-800"
 
       arma.camaras.forEach((bala, idx) => {
-        const selecionada = editorAtivo && editorAtivo.armaId === arma.id && editorAtivo.camaraIdx === idx
+        const selecionada = editandoEstaArma && editorAtivo && editorAtivo.camaraIdx === idx
         const pino = document.createElement("button")
-        pino.title = bala
-          ? `${bala.efeito || "Munição padrão"} (Clique: atirar | Botão direito: editar)`
-          : "Vazio (Clique para carregar 1)"
+        pino.type = "button"
+        pino.title = editandoEstaArma
+          ? "Clique para editar ou carregar esta câmara"
+          : bala
+            ? bala.efeito || "Munição padrão"
+            : "Câmara vazia"
 
         pino.className = bala
-          ? `w-3 h-7 rounded-t-full border transition flex items-center justify-center ${selecionada ? "border-white ring-1 ring-white" : "border-stone-200/70"}`
-          : "w-3 h-7 rounded-t-full bg-stone-900 border border-stone-700 hover:border-stone-500"
+          ? `w-3 h-7 rounded-t-full border transition flex items-center justify-center ${selecionada ? "border-white ring-1 ring-white" : "border-stone-200/70"} ${editandoEstaArma ? "cursor-pointer" : "cursor-default"}`
+          : `w-3 h-7 rounded-t-full bg-stone-900 border border-stone-700 ${editandoEstaArma ? "cursor-pointer hover:border-stone-500" : "cursor-default"}`
 
         if (bala) {
           pino.style.backgroundColor = bala.cor
@@ -295,58 +378,70 @@
           }
         }
 
-        pino.onclick = () => {
-          if (editorAtivo && editorAtivo.armaId === arma.id) {
-            abrirEditorCamara(arma, idx)
-          } else {
-            alternarCamara(arma, idx)
-          }
+        if (editandoEstaArma) {
+          pino.onclick = () => abrirEditorCamara(arma, idx)
         }
-        pino.oncontextmenu = (e) => {
-          e.preventDefault()
-          abrirEditorCamara(arma, idx)
-        }
+
         box.append(pino)
       })
 
       return box
     }
 
-    async function alternarCamara(arma, idx) {
-      const balaAtual = arma.camaras[idx]
-      if (balaAtual) {
-        const infoEfeito = balaAtual.efeito ? ` [${balaAtual.efeito}]` : ""
-        arma.camaras[idx] = null
-        if (editorAtivo && editorAtivo.armaId === arma.id && editorAtivo.camaraIdx === idx) {
-          editorAtivo = null
+    async function dispararArma(arma) {
+      if (arma.estilo === "tambor") {
+        const balaAlinhada = arma.camaras[0]
+        const tinhaAlgumaBala = arma.camaras.some(Boolean)
+
+        if (balaAlinhada) {
+          const infoEfeito = balaAlinhada.efeito ? ` [${balaAlinhada.efeito}]` : ""
+          arma.camaras[0] = null
+
+          if (arma.capacidade > 1) {
+            const disparada = arma.camaras.shift()
+            arma.camaras.push(disparada)
+            animacaoGiro.set(arma.id, 360 / arma.capacidade)
+          }
+
+          if (obrPronto) {
+            const restantes = arma.camaras.filter(Boolean).length
+            await OBR.notification.show(`${arma.nome} disparou${infoEfeito}! (${restantes}/${arma.capacidade})`)
+          }
+          await salvarEstado()
+          return
         }
+
+        if (arma.capacidade > 1) {
+          const vazia = arma.camaras.shift()
+          arma.camaras.push(vazia)
+          animacaoGiro.set(arma.id, 360 / arma.capacidade)
+        }
+
         if (obrPronto) {
-          const restantes = arma.camaras.filter(Boolean).length
-          await OBR.notification.show(`${arma.nome} disparou${infoEfeito}! (${restantes}/${arma.capacidade})`)
+          const aviso = tinhaAlgumaBala ? "Câmara vazia!" : "Tambor vazio!"
+          await OBR.notification.show(`${arma.nome}: *CLIQUE* (${aviso})`, "ERROR")
         }
         await salvarEstado()
         return
       }
 
-      const disponivel = estado.municoes[arma.tipo] || 0
-      if (disponivel > 0) {
-        estado.municoes[arma.tipo] = disponivel - 1
-        arma.camaras[idx] = criarBalaPadrao()
-        await salvarEstado()
-      } else if (obrPronto) {
-        await OBR.notification.show("Sem munição desse tipo na mochila!", "WARNING")
-      }
-    }
-
-    async function dispararArma(arma) {
       const idxCarregada = arma.camaras.findIndex(Boolean)
       if (idxCarregada === -1) {
         if (obrPronto) {
-          await OBR.notification.show(`${arma.nome}: *CLIQUE* (Tambor vazio!)`, "ERROR")
+          await OBR.notification.show(`${arma.nome}: *CLIQUE* (Pente vazio!)`, "ERROR")
         }
         return
       }
-      await alternarCamara(arma, idxCarregada)
+
+      const balaAtual = arma.camaras[idxCarregada]
+      const infoEfeito = balaAtual.efeito ? ` [${balaAtual.efeito}]` : ""
+      arma.camaras[idxCarregada] = null
+
+      if (obrPronto) {
+        const restantes = arma.camaras.filter(Boolean).length
+        await OBR.notification.show(`${arma.nome} disparou${infoEfeito}! (${restantes}/${arma.capacidade})`)
+      }
+      await salvarEstado()
     }
 
     async function recarregarArma(arma) {
@@ -376,7 +471,6 @@
     function criarPainelEditorBala(arma) {
       const idx = editorAtivo.camaraIdx
       const bala = arma.camaras[idx]
-      if (!bala) return null
 
       const painel = document.createElement("div")
       painel.className = "mt-2.5 pt-2.5 border-t border-stone-800 bg-stone-950/80 rounded p-2 space-y-2"
@@ -386,17 +480,25 @@
 
       const titulo = document.createElement("span")
       titulo.className = "font-bold text-amber-400"
-      titulo.textContent = `Câmara #${idx + 1} (Bala Aprimorada / Especial)`
+      titulo.textContent = `Câmara #${idx + 1}`
 
       const btnFechar = document.createElement("button")
       btnFechar.className = "text-stone-400 hover:text-stone-200 px-1 font-bold"
-      btnFechar.textContent = "Fechar"
+      btnFechar.textContent = "Concluir"
       btnFechar.onclick = () => {
         editorAtivo = null
         renderizar()
       }
 
       header.append(titulo, btnFechar)
+
+      if (!bala) {
+        const avisoVazia = document.createElement("div")
+        avisoVazia.className = "flex items-center justify-between text-xs text-stone-400"
+        avisoVazia.textContent = "Câmara vazia. Carregue munição na mochila para editar."
+        painel.append(header, avisoVazia)
+        return painel
+      }
 
       const linhaCores = document.createElement("div")
       linhaCores.className = "flex items-center gap-1.5 flex-wrap"
@@ -431,14 +533,14 @@
       inputEfeito.type = "text"
       inputEfeito.placeholder = "Ex: Prata, Adamante, +1d6 Fogo..."
       inputEfeito.value = bala.efeito || ""
-      inputEfeito.className = "flex-1 bg-stone-900 border border-stone-700 rounded px-2 py-1 text-xs text-stone-100"
+      inputEfeito.className = "flex-1 min-w-0 bg-stone-900 border border-stone-700 rounded px-2 py-1 text-xs text-stone-100"
       inputEfeito.onchange = () => {
         bala.efeito = inputEfeito.value.trim()
         salvarEstado()
       }
 
       const btnAplicarTodas = document.createElement("button")
-      btnAplicarTodas.textContent = "Aplicar em todas"
+      btnAplicarTodas.textContent = "Todas"
       btnAplicarTodas.title = "Copiar essa cor e efeito para todas as balas carregadas desta arma"
       btnAplicarTodas.className = "bg-stone-800 hover:bg-stone-700 border border-stone-600 text-[10px] text-amber-300 px-2 py-1 rounded shrink-0"
       btnAplicarTodas.onclick = () => {
@@ -450,7 +552,17 @@
         salvarEstado()
       }
 
-      linhaEfeito.append(inputEfeito, btnAplicarTodas)
+      const btnDescarregar = document.createElement("button")
+      btnDescarregar.textContent = "Descarregar"
+      btnDescarregar.title = "Remover esta bala e devolver à mochila"
+      btnDescarregar.className = "bg-red-950/70 hover:bg-red-900/70 border border-red-800/60 text-[10px] text-red-300 px-2 py-1 rounded shrink-0"
+      btnDescarregar.onclick = () => {
+        arma.camaras[idx] = null
+        estado.municoes[arma.tipo] = (estado.municoes[arma.tipo] || 0) + 1
+        salvarEstado()
+      }
+
+      linhaEfeito.append(inputEfeito, btnAplicarTodas, btnDescarregar)
       painel.append(header, linhaCores, linhaEfeito)
       return painel
     }
@@ -465,8 +577,10 @@
       estado.armas.forEach((arma, index) => {
         normalizarCamaras(arma)
         const carregadas = arma.camaras.filter(Boolean).length
-        const proximaBala = arma.camaras.find(Boolean)
-        const editandoEstaArma = editorAtivo && editorAtivo.armaId === arma.id
+        const proximaBala = arma.estilo === "tambor"
+          ? arma.camaras[0]
+          : arma.camaras.find(Boolean)
+        const editandoEstaArma = Boolean(editorAtivo && editorAtivo.armaId === arma.id)
 
         const card = document.createElement("div")
         card.className = "bg-stone-900 border border-stone-800 rounded-lg p-2.5 shadow"
@@ -579,7 +693,9 @@
         const corpo = document.createElement("div")
         corpo.className = "flex items-center gap-3"
 
-        const visual = arma.estilo === "tambor" ? criarSvgTambor(arma) : criarVisualPente(arma)
+        const visual = arma.estilo === "tambor"
+          ? criarSvgTambor(arma, editandoEstaArma)
+          : criarVisualPente(arma, editandoEstaArma)
 
         const acoes = document.createElement("div")
         acoes.className = "flex-1 flex flex-col gap-1.5 min-w-0"
@@ -601,7 +717,7 @@
           infoProxima.append(bolinha, textoProxima)
         } else {
           infoProxima.classList.add("text-stone-500")
-          infoProxima.textContent = "Câmara vazia"
+          infoProxima.textContent = "Câmara alinhada vazia"
         }
 
         const btnAtirar = document.createElement("button")
