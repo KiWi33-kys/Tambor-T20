@@ -4,8 +4,8 @@
   "manifest_version": 1,
   "action": {
     "title": "Tambor T20",
-    "icon": "./icon.svg",
-    "popover": "./index.html",
+    "icon": "https://kiwi33-kys.github.io/Tambor-T20/icon.svg",
+    "popover": "https://kiwi33-kys.github.io/Tambor-T20/index.html",
     "height": 580,
     "width": 380
   }
