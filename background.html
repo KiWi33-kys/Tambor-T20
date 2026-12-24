@@ -11,7 +11,7 @@
     const META_KEY = "t20-tambor/estado"
     const ICON_URL = "https://kiwi33-kys.github.io/Tambor-T20/icon-mono.svg"
     const COR_PADRAO = "#fbbf24"
-    const MAX_ATALHOS = 8
+    const SLOTS = [0, 1, 2, 3, 4, 5, 6, 7]
 
     async function dispararPorIndice(token, idx) {
       if (!token || !token.metadata || !token.metadata[META_KEY]) return
@@ -127,8 +127,25 @@
       await OBR.notification.show(`${arma.nome} recarregada! (Ação ${acao})`)
     }
 
-    async function registrarMenus(armas = []) {
-      for (let idx = 0; idx < MAX_ATALHOS; idx++) {
+    async function sincronizarMenus(armas = []) {
+      const total = armas.length > 0 ? Math.min(armas.length, SLOTS.length) : 1
+      const filtroBase = {
+        every: [
+          { key: "layer", value: "CHARACTER" },
+          { key: ["metadata", META_KEY], value: undefined, operator: "!=" }
+        ]
+      }
+
+      for (const idx of SLOTS) {
+        const idAtirar = `t20-tambor/atirar-${idx}`
+        const idRecarregar = `t20-tambor/recarregar-${idx}`
+
+        if (idx >= total) {
+          await OBR.contextMenu.remove(idAtirar)
+          await OBR.contextMenu.remove(idRecarregar)
+          continue
+        }
+
         const arma = armas[idx]
         const carregadas = arma && Array.isArray(arma.camaras)
           ? arma.camaras.filter(Boolean).length
@@ -136,26 +153,19 @@
 
         const labelAtirar = arma
           ? `Atirar: ${arma.nome} (${carregadas}/${arma.capacidade})`
-          : `Atirar (Mão ${idx + 1})`
+          : "Atirar (Mão 1)"
 
         const labelRecarregar = arma
           ? `Recarregar: ${arma.nome} (${arma.acaoRecarga || "Padrão"})`
-          : `Recarregar (Mão ${idx + 1})`
-
-        const filtro = {
-          every: [
-            { key: "layer", value: "CHARACTER" },
-            { key: ["metadata", META_KEY, "armas", idx], value: undefined, operator: "!=" }
-          ]
-        }
+          : "Recarregar (Mão 1)"
 
         await OBR.contextMenu.create({
-          id: `t20-tambor/atirar-${idx}`,
+          id: idAtirar,
           icons: [
             {
               icon: ICON_URL,
               label: labelAtirar,
-              filter: filtro
+              filter: filtroBase
             }
           ],
           async onClick(context) {
@@ -164,12 +174,12 @@
         })
 
         await OBR.contextMenu.create({
-          id: `t20-tambor/recarregar-${idx}`,
+          id: idRecarregar,
           icons: [
             {
               icon: ICON_URL,
               label: labelRecarregar,
-              filter: filtro
+              filter: filtroBase
             }
           ],
           async onClick(context) {
@@ -179,34 +189,34 @@
       }
     }
 
-    async function atualizarLabelsComSelecao() {
+    async function atualizarComSelecao() {
       const selecao = await OBR.player.getSelection()
       if (!selecao || selecao.length === 0) {
-        await registrarMenus([])
+        await sincronizarMenus([])
         return
       }
 
       const itens = await OBR.scene.items.getItems([selecao[0]])
       if (itens.length === 0) {
-        await registrarMenus([])
+        await sincronizarMenus([])
         return
       }
 
       const estado = itens[0].metadata && itens[0].metadata[META_KEY]
       const armas = estado && Array.isArray(estado.armas) ? estado.armas : []
-      await registrarMenus(armas)
+      await sincronizarMenus(armas)
     }
 
     OBR.onReady(async () => {
-      await registrarMenus([])
-      await atualizarLabelsComSelecao()
+      await sincronizarMenus([])
+      await atualizarComSelecao()
 
       OBR.player.onChange(() => {
-        atualizarLabelsComSelecao()
+        atualizarComSelecao()
       })
 
       OBR.scene.items.onChange(() => {
-        atualizarLabelsComSelecao()
+        atualizarComSelecao()
       })
     })
   </script>
