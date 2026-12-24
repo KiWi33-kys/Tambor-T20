@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Tambor T20 Background</title>
+</head>
+<body>
+  <script type="module">
+    import OBR from "https://esm.sh/@owlbear-rodeo/sdk"
+
+    const META_KEY = "t20-tambor/estado"
+    const ICON_URL = "https://kiwi33-kys.github.io/Tambor-T20/icon-mono.svg"
+
+    OBR.onReady(() => {
+      OBR.contextMenu.create({
+        id: "t20-tambor/atirar",
+        icons: [
+          {
+            icon: ICON_URL,
+            label: "Atirar (Mão 1)",
+            filter: {
+              every: [
+                { key: "layer", value: "CHARACTER" },
+                { key: ["metadata", META_KEY], value: undefined, operator: "!=" }
+              ]
+            }
+          }
+        ],
+        async onClick(context) {
+          const token = context.items[0]
+          if (!token || !token.metadata[META_KEY]) return
+
+          const estado = JSON.parse(JSON.stringify(token.metadata[META_KEY]))
+          const arma = estado.armas && estado.armas[0]
+          if (!arma) {
+            await OBR.notification.show("Nenhuma arma empunhada na Mão 1", "WARNING")
+            return
+          }
+
+          const idx = arma.camaras.findIndex(Boolean)
+          if (idx === -1) {
+            await OBR.notification.show(`${arma.nome}: *CLIQUE* (Tambor vazio!)`, "ERROR")
+            return
+          }
+
+          arma.camaras[idx] = false
+          const restantes = arma.camaras.filter(Boolean).length
+
+          await OBR.scene.items.updateItems([token.id], (itens) => {
+            for (const item of itens) {
+              item.metadata[META_KEY] = estado
+            }
+          })
+
+          await OBR.notification.show(`${arma.nome} disparou! (${restantes}/${arma.capacidade})`)
+        }
+      })
+
+      OBR.contextMenu.create({
+        id: "t20-tambor/recarregar",
+        icons: [
+          {
+            icon: ICON_URL,
+            label: "Recarregar (Mão 1)",
+            filter: {
+              every: [
+                { key: "layer", value: "CHARACTER" },
+                { key: ["metadata", META_KEY], value: undefined, operator: "!=" }
+              ]
+            }
+          }
+        ],
+        async onClick(context) {
+          const token = context.items[0]
+          if (!token || !token.metadata[META_KEY]) return
+
+          const estado = JSON.parse(JSON.stringify(token.metadata[META_KEY]))
+          const arma = estado.armas && estado.armas[0]
+          if (!arma) return
+
+          let estoque = estado.municoes[arma.tipo] || 0
+          if (estoque <= 0) {
+            await OBR.notification.show("Sem munição compatível na mochila!", "WARNING")
+            return
+          }
+
+          arma.camaras = arma.camaras.map((cheia) => {
+            if (!cheia && estoque > 0) {
+              estoque = estoque - 1
+              return true
+            }
+            return cheia
+          })
+          estado.municoes[arma.tipo] = estoque
+
+          await OBR.scene.items.updateItems([token.id], (itens) => {
+            for (const item of itens) {
+              item.metadata[META_KEY] = estado
+            }
+          })
+
+          await OBR.notification.show(`${arma.nome} recarregada!`)
+        }
+      })
+    })
+  </script>
+</body>
+</html>
