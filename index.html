@@ -110,7 +110,7 @@
     }
 
     function normalizarCamaras(arma) {
-      const cap = Math.max(1, Math.min(20, Number(arma.capacidade) || 1))
+      const cap = Math.max(1, Math.min(30, Number(arma.capacidade) || 1))
       arma.capacidade = cap
       if (!ACOES_RECARGA.includes(arma.acaoRecarga)) {
         arma.acaoRecarga = "Padrão"
@@ -670,7 +670,7 @@
         const inputCap = document.createElement("input")
         inputCap.type = "number"
         inputCap.min = "1"
-        inputCap.max = "20"
+        inputCap.max = "30"
         inputCap.value = String(arma.capacidade)
         inputCap.className = "w-12 bg-stone-950 border border-stone-700 rounded px-1 py-0.5 text-center text-stone-200"
         inputCap.onchange = () => {
@@ -761,28 +761,56 @@
       salvarEstado()
     }
 
+    function normalizarTexto(texto) {
+      return String(texto || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+    }
+
+    function extrairCapacidadeCustomizada(nome) {
+      const match = String(nome || "").match(/\/\s*(\d+)\s*$/)
+      if (!match) return null
+      const valor = Number(match[1])
+      if (!Number.isFinite(valor) || valor < 1) return null
+      return Math.min(30, valor)
+    }
+
+    function limparSufixoCapacidade(nome) {
+      return String(nome || "").replace(/\/\s*\d+\s*$/, "").trim()
+    }
+
     function classificarMunicaoT20(texto) {
-      const t = texto.toLowerCase()
+      const t = normalizarTexto(texto)
       if (t.includes("chumbo")) return "chumbo_grosso"
       if (t.includes("balote")) return "balote"
-      if (t.includes("pesada") || t.includes("arcabuz")) return "bala_pesada"
-      if (t.includes("longa") || t.includes("mosquete") || t.includes("rifle")) return "bala_longa"
+      if (t.includes("pesada") || t.includes("arcabuz") || t.includes("canhao")) return "bala_pesada"
+      if (t.includes("longa") || t.includes("mosquete") || t.includes("rifle") || t.includes("carabina")) return "bala_longa"
       return "bala_curta"
     }
 
     function detectarCapacidade(texto) {
-      const t = texto.toLowerCase()
-      if (t.includes("revólver") || t.includes("revolver")) return 6
+      const customizada = extrairCapacidadeCustomizada(texto)
+      if (customizada !== null) return customizada
+
+      const t = normalizarTexto(texto)
+      if (t.includes("revolver")) return 6
       if (t.includes("garrucha")) return 2
       if (t.includes("mosquete") || t.includes("arcabuz") || t.includes("bacamarte") || t.includes("pistola")) return 1
       return 1
     }
 
     function detectarAcaoRecarga(texto) {
-      const t = texto.toLowerCase()
-      if (t.includes("arcabuz") || t.includes("bacamarte") || t.includes("canhão") || t.includes("canhao")) return "Completa"
-      if (t.includes("pistola") || t.includes("mosquete") || t.includes("garrucha") || t.includes("revólver") || t.includes("revolver")) return "Padrão"
+      const t = normalizarTexto(texto)
+      if (t.includes("arcabuz") || t.includes("bacamarte") || t.includes("canhao")) return "Completa"
+      if (t.includes("pistola") || t.includes("mosquete") || t.includes("garrucha") || t.includes("revolver")) return "Padrão"
       return "Padrão"
+    }
+
+    function extrairQuantidadeItem(item) {
+      const bruto = item.quantidade ?? item.qtd ?? item.count ?? item.amount ?? 1
+      const num = Number(bruto)
+      return Number.isFinite(num) && num > 0 ? num : 1
     }
 
     function localizarDadosNimbNoToken(metadata) {
@@ -803,7 +831,7 @@
             Array.isArray(obj.equipamentos) ||
             Array.isArray(obj.ataques) ||
             Array.isArray(obj.armas) ||
-            (obj.bag && Array.isArray(obj.bag.equipamentos))
+            (obj.bag && typeof obj.bag === "object")
           ) {
             return obj
           }
@@ -813,8 +841,33 @@
       return null
     }
 
+    function coletarListasDeItens(ficha) {
+      const listas = []
+      const adicionarSeArray = (val) => {
+        if (Array.isArray(val)) listas.push(val)
+      }
+
+      adicionarSeArray(ficha.equipamentos)
+      adicionarSeArray(ficha.armas)
+      adicionarSeArray(ficha.inventario)
+
+      if (ficha.bag && typeof ficha.bag === "object") {
+        if (Array.isArray(ficha.bag)) {
+          listas.push(ficha.bag)
+        } else {
+          for (const subLista of Object.values(ficha.bag)) {
+            adicionarSeArray(subLista)
+          }
+        }
+      }
+
+      adicionarSeArray(ficha.ataques)
+      return listas
+    }
+
     function aplicarFichaNimb(ficha) {
       const novasArmas = []
+      const armasRegistradas = new Set()
       const novasMunicoes = {
         bala_curta: 0,
         bala_longa: 0,
@@ -823,32 +876,50 @@
         chumbo_grosso: 0
       }
 
-      const possiveisListas = [
-        ficha.bag?.equipamentos,
-        ficha.equipamentos,
-        ficha.armas,
-        ficha.ataques,
-        ficha.inventario
-      ].filter(Array.isArray)
-
-      const palavrasArma = ["pistola", "mosquete", "arcabuz", "bacamarte", "espingarda", "revólver", "revolver", "garrucha", "canhão", "canhao"]
-      const palavrasMunicao = ["bala", "balote", "chumbo", "cartucho", "munição", "municao"]
+      const possiveisListas = coletarListasDeItens(ficha)
+      const palavrasArma = ["pistola", "mosquete", "arcabuz", "bacamarte", "espingarda", "revolver", "garrucha", "canhao"]
+      const palavrasMunicao = ["bala", "balote", "chumbo", "cartucho", "municao"]
 
       for (const lista of possiveisListas) {
         for (const item of lista) {
           if (!item || typeof item !== "object") continue
-          const nome = String(item.nome || item.name || item.label || item.titulo || "")
-          const lower = nome.toLowerCase()
-          const qtd = Number(item.quantidade || item.qtd || item.count || item.amount || 1)
+          const nomeOriginal = String(item.nome || item.name || item.label || item.titulo || "").trim()
+          if (!nomeOriginal) continue
 
-          if (palavrasMunicao.some((p) => lower.includes(p))) {
+          const lower = normalizarTexto(nomeOriginal)
+          const qtd = extrairQuantidadeItem(item)
+          const capCustomizada = extrairCapacidadeCustomizada(nomeOriginal)
+
+          if (palavrasMunicao.some((p) => lower.includes(p)) && capCustomizada === null) {
             const tipo = classificarMunicaoT20(lower)
-            novasMunicoes[tipo] = novasMunicoes[tipo] + qtd
-          } else if (palavrasArma.some((p) => lower.includes(p))) {
-            const cap = detectarCapacidade(lower)
+            const ehPacote = lower.includes("pacote") || lower.includes("caixa")
+
+            if (ehPacote) {
+              const multiplicadores = {
+                bala_curta: 30,
+                bala_longa: 30,
+                bala_pesada: 10,
+                balote: 18,
+                chumbo_grosso: 18
+              }
+              novasMunicoes[tipo] = novasMunicoes[tipo] + qtd * multiplicadores[tipo]
+            } else {
+              novasMunicoes[tipo] = novasMunicoes[tipo] + qtd
+            }
+            continue
+          }
+
+          const ehArmaFogo = capCustomizada !== null || palavrasArma.some((p) => lower.includes(p))
+          if (ehArmaFogo) {
+            const nomeLimpo = limparSufixoCapacidade(nomeOriginal)
+            const chaveUnica = normalizarTexto(nomeLimpo)
+            if (armasRegistradas.has(chaveUnica)) continue
+            armasRegistradas.add(chaveUnica)
+
+            const cap = detectarCapacidade(nomeOriginal)
             novasArmas.push({
               id: crypto.randomUUID(),
-              nome: nome,
+              nome: nomeLimpo || nomeOriginal,
               tipo: classificarMunicaoT20(lower),
               estilo: cap > 2 ? "tambor" : "pente",
               acaoRecarga: detectarAcaoRecarga(lower),
@@ -895,7 +966,7 @@
       if (resultado.achouArma || resultado.achouMunicao) {
         await OBR.notification.show(`Sincronizado com ${resultado.nomeFicha}!`)
       } else {
-        await OBR.notification.show(`Ficha de ${resultado.nomeFicha} lida, mas sem armas de fogo ou balas.`, "WARNING")
+        await OBR.notification.show(`Ficha de ${resultado.nomeFicha} lida, mas sem armas ou pacotes de munição.`, "WARNING")
       }
     }
 
