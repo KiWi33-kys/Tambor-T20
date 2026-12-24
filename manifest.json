@@ -1,12 +1,17 @@
 {
-  "name": "Tambor T20 - Munição e Armas",
-  "version": "1.0.0",
+  "name": "Tambor T20",
+  "version": "0.1.0",
   "manifest_version": 1,
+  "author": "KiWi",
+  "description": "Contagem de munição interativa e gestão de armas de fogo para Tormenta 20 JdA com suporte ao Fichas de Nimb.",
+  "homepage_url": "https://github.com/KiWi33-kys/Tambor-T20",
+  "icon": "https://kiwi33-kys.github.io/Tambor-T20/icon.svg",
   "action": {
     "title": "Tambor T20",
-    "icon": "https://kiwi33-kys.github.io/Tambor-T20/icon.svg",
+    "icon": "https://kiwi33-kys.github.io/Tambor-T20/icon-mono.svg",
     "popover": "https://kiwi33-kys.github.io/Tambor-T20/index.html",
-    "height": 580,
-    "width": 380
-  }
+    "height": 640,
+    "width": 420
+  },
+  "background_url": "https://kiwi33-kys.github.io/Tambor-T20/background.html"
 }
