@@ -1,0 +1,12 @@
+{
+  "name": "Tambor T20 - Munição e Armas",
+  "version": "1.0.0",
+  "manifest_version": 1,
+  "action": {
+    "title": "Tambor T20",
+    "icon": "./icon.svg",
+    "popover": "./index.html",
+    "height": 580,
+    "width": 380
+  }
+}
