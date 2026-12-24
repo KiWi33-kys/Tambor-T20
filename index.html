@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tambor T20</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-stone-950 text-stone-100 p-3 font-sans select-none">
+  <div class="flex items-center justify-between border-b border-amber-700/50 pb-2 mb-3">
+    <div>
+      <h1 class="text-base font-bold text-amber-400 tracking-wide">TAMBOR T20</h1>
+      <p id="alvo-status" class="text-[11px] text-stone-400">Modo local (selecione um token)</p>
+    </div>
+    <label class="cursor-pointer bg-amber-700 hover:bg-amber-600 text-stone-950 font-bold text-xs px-2.5 py-1.5 rounded transition">
+      Importar Nimb
+      <input id="input-nimb" type="file" accept=".json" class="hidden" />
+    </label>
+  </div>
+
+  <div class="bg-stone-900 border border-stone-800 rounded-lg p-2.5 mb-3">
+    <h2 class="text-xs font-bold uppercase text-amber-500 mb-2">Mochila de Munições (JdA)</h2>
+    <div id="lista-municoes" class="space-y-1.5"></div>
+  </div>
+
+  <div class="flex items-center justify-between mb-2">
+    <h2 class="text-xs font-bold uppercase text-amber-500">Armas Empunhadas (<span id="contagem-armas">0</span>/4)</h2>
+    <button id="btn-nova-arma" class="bg-stone-800 hover:bg-stone-700 border border-amber-600/50 text-amber-300 text-xs font-semibold px-2.5 py-1 rounded">
+      + Empunhar Arma
+    </button>
+  </div>
+
+  <div id="lista-armas" class="space-y-3"></div>
+
+  <script type="module">
+    import OBR from "https://esm.sh/@owlbear-rodeo/sdk"
+
+    const META_KEY = "t20-tambor/estado"
+
+    const TIPOS_MUNICAO = [
+      { id: "bala_curta", nome: "Bala Curta" },
+      { id: "bala_longa", nome: "Bala Longa" },
+      { id: "bala_pesada", nome: "Bala Pesada" },
+      { id: "balote", nome: "Cartucho de Balote" },
+      { id: "chumbo_grosso", nome: "Cartucho de Chumbo Grosso" }
+    ]
+
+    function estadoPadrao() {
+      return {
+        municoes: {
+          bala_curta: 20,
+          bala_longa: 10,
+          bala_pesada: 0,
+          balote: 0,
+          chumbo_grosso: 0
+        },
+        armas: [
+          {
+            id: crypto.randomUUID(),
+            nome: "Pistola",
+            tipo: "bala_curta",
+            estilo: "tambor",
+            capacidade: 6,
+            camaras: [true, true, true, true, true, true]
+          }
+        ]
+      }
+    }
+
+    let estado = estadoPadrao()
+    let tokenAtualId = null
+    let obrPronto = false
+
+    async function salvarEstado() {
+      localStorage.setItem(META_KEY, JSON.stringify(estado))
+      if (obrPronto && tokenAtualId) {
+        await OBR.scene.items.updateItems([tokenAtualId], (itens) => {
+          for (const item of itens) {
+            item.metadata[META_KEY] = JSON.parse(JSON.stringify(estado))
+          }
+        })
+      }
+      renderizar()
+    }
+
+    function normalizarCamaras(arma) {
+      const cap = Math.max(1, Math.min(12, Number(arma.capacidade) || 1))
+      arma.capacidade = cap
+      const atuais = Array.isArray(arma.camaras) ? arma.camaras : []
+      arma.camaras = Array.from({ length: cap }, (_, i) => Boolean(atuais[i]))
+    }
+
+    function renderizarMunicoes() {
+      const container = document.getElementById("lista-municoes")
+      container.innerHTML = ""
+
+      for (const m of TIPOS_MUNICAO) {
+        const qtd = estado.municoes[m.id] || 0
+        const linha = document.createElement("div")
+        linha.className = "flex items-center justify-between text-xs bg-stone-950/70 px-2 py-1 rounded"
+
+        const label = document.createElement("span")
+        label.className = "text-stone-300 truncate pr-2"
+        label.textContent = m.nome
+
+        const controles = document.createElement("div")
+        controles.className = "flex items-center gap-1 shrink-0"
+
+        const btnMenos = document.createElement("button")
+        btnMenos.className = "w-5 h-5 bg-stone-800 hover:bg-stone-700 rounded text-stone-200 font-bold"
+        btnMenos.textContent = "-"
+        btnMenos.onclick = () => {
+          estado.municoes[m.id] = Math.max(0, qtd - 1)
+          salvarEstado()
+        }
+
+        const valor = document.createElement("span")
+        valor.className = "w-7 text-center font-mono font-bold text-amber-400"
+        valor.textContent = String(qtd)
+
+        const btnMais = document.createElement("button")
+        btnMais.className = "w-5 h-5 bg-stone-800 hover:bg-stone-700 rounded text-stone-200 font-bold"
+        btnMais.textContent = "+"
+        btnMais.onclick = () => {
+          estado.municoes[m.id] = qtd + 1
+          salvarEstado()
+        }
+
+        const btnCaixa = document.createElement("button")
+        btnCaixa.className = "px-1.5 h-5 bg-amber-900/50 hover:bg-amber-800/60 border border-amber-700/40 rounded text-[10px] text-amber-300"
+        btnCaixa.textContent = "+10"
+        btnCaixa.onclick = () => {
+          estado.municoes[m.id] = qtd + 10
+          salvarEstado()
+        }
+
+        controles.append(btnMenos, valor, btnMais, btnCaixa)
+        linha.append(label, controles)
+        container.append(linha)
+      }
+    }
+
+    function criarSvgTambor(arma) {
+      const cap = arma.capacidade
+      const ns = "http://www.w3.org/2000/svg"
+      const svg = document.createElementNS(ns, "svg")
+      svg.setAttribute("viewBox", "0 0 100 100")
+      svg.setAttribute("class", "w-24 h-24 shrink-0")
+
+      const corpo = document.createElementNS(ns, "circle")
+      corpo.setAttribute("cx", "50")
+      corpo.setAttribute("cy", "50")
+      corpo.setAttribute("r", "44")
+      corpo.setAttribute("fill", "#292524")
+      corpo.setAttribute("stroke", "#b45309")
+      corpo.setAttribute("stroke-width", "3")
+      svg.append(corpo)
+
+      const eixo = document.createElementNS(ns, "circle")
+      eixo.setAttribute("cx", "50")
+      eixo.setAttribute("cy", "50")
+      eixo.setAttribute("r", "8")
+      eixo.setAttribute("fill", "#57534e")
+      svg.append(eixo)
+
+      const raio = cap === 1 ? 0 : 27
+      const raioBala = cap <= 6 ? 8 : 6
+
+      arma.camaras.forEach((carregada, idx) => {
+        const angulo = (idx / cap) * Math.PI * 2 - Math.PI / 2
+        const cx = 50 + Math.cos(angulo) * raio
+        const cy = 50 + Math.sin(angulo) * raio
+
+        const camara = document.createElementNS(ns, "circle")
+        camara.setAttribute("cx", cx.toFixed(1))
+        camara.setAttribute("cy", cy.toFixed(1))
+        camara.setAttribute("r", String(raioBala))
+        camara.setAttribute("fill", carregada ? "#fbbf24" : "#1c1917")
+        camara.setAttribute("stroke", carregada ? "#fef3c7" : "#57534e")
+        camara.setAttribute("stroke-width", "1.5")
+        camara.setAttribute("class", "cursor-pointer transition")
+
+        camara.onclick = () => alternarCamara(arma, idx)
+        svg.append(camara)
+      })
+
+      return svg
+    }
+
+    function criarVisualPente(arma) {
+      const box = document.createElement("div")
+      box.className = "flex flex-wrap gap-1.5 items-center justify-center w-24 shrink-0 p-1 bg-stone-950 rounded border border-stone-800"
+
+      arma.camaras.forEach((carregada, idx) => {
+        const bala = document.createElement("button")
+        bala.title = carregada ? "Clique para disparar" : "Clique para recarregar 1"
+        bala.className = carregada
+          ? "w-3 h-7 rounded-t-full bg-amber-400 border border-amber-200 hover:bg-amber-300"
+          : "w-3 h-7 rounded-t-full bg-stone-900 border border-stone-700 hover:border-stone-500"
+        bala.onclick = () => alternarCamara(arma, idx)
+        box.append(bala)
+      })
+
+      return box
+    }
+
+    async function alternarCamara(arma, idx) {
+      if (arma.camaras[idx]) {
+        arma.camaras[idx] = false
+        if (obrPronto) {
+          const restantes = arma.camaras.filter(Boolean).length
+          await OBR.notification.show(`${arma.nome} disparou! (${restantes}/${arma.capacidade})`)
+        }
+        await salvarEstado()
+        return
+      }
+
+      const disponivel = estado.municoes[arma.tipo] || 0
+      if (disponivel > 0) {
+        estado.municoes[arma.tipo] = disponivel - 1
+        arma.camaras[idx] = true
+        await salvarEstado()
+      } else if (obrPronto) {
+        await OBR.notification.show("Sem munição desse tipo na mochila!", "WARNING")
+      }
+    }
+
+    async function dispararArma(arma) {
+      const idxCarregada = arma.camaras.findIndex(Boolean)
+      if (idxCarregada === -1) {
+        if (obrPronto) {
+          await OBR.notification.show(`${arma.nome}: *CLIQUE* (Tambor vazio!)`, "ERROR")
+        }
+        return
+      }
+      await alternarCamara(arma, idxCarregada)
+    }
+
+    async function recarregarArma(arma) {
+      let estoque = estado.municoes[arma.tipo] || 0
+      if (estoque <= 0) {
+        if (obrPronto) {
+          await OBR.notification.show("Sem munição compatível na mochila!", "WARNING")
+        }
+        return
+      }
+
+      arma.camaras = arma.camaras.map((cheia) => {
+        if (!cheia && estoque > 0) {
+          estoque = estoque - 1
+          return true
+        }
+        return cheia
+      })
+
+      estado.municoes[arma.tipo] = estoque
+      if (obrPronto) {
+        await OBR.notification.show(`${arma.nome} recarregada!`)
+      }
+      await salvarEstado()
+    }
+
+    function renderizarArmas() {
+      const container = document.getElementById("lista-armas")
+      const contador = document.getElementById("contagem-armas")
+      const btnNova = document.getElementById("btn-nova-arma")
+
+      contador.textContent = String(estado.armas.length)
+      btnNova.disabled = estado.armas.length >= 4
+      btnNova.classList.toggle("opacity-40", estado.armas.length >= 4)
+      container.innerHTML = ""
+
+      estado.armas.forEach((arma, index) => {
+        normalizarCamaras(arma)
+        const carregadas = arma.camaras.filter(Boolean).length
+
+        const card = document.createElement("div")
+        card.className = "bg-stone-900 border border-stone-800 rounded-lg p-2.5 shadow"
+
+        const topo = document.createElement("div")
+        topo.className = "flex items-center gap-1.5 mb-2"
+
+        const badge = document.createElement("span")
+        badge.className = "text-[10px] font-bold bg-amber-950 text-amber-400 border border-amber-800 px-1.5 py-0.5 rounded"
+        badge.textContent = `Mão ${index + 1}`
+
+        const inputNome = document.createElement("input")
+        inputNome.value = arma.nome
+        inputNome.className = "bg-stone-950 border border-stone-700 rounded px-2 py-0.5 text-xs font-bold text-stone-100 flex-1 min-w-0"
+        inputNome.onchange = () => {
+          arma.nome = inputNome.value.trim() || "Arma"
+          salvarEstado()
+        }
+
+        const btnRemover = document.createElement("button")
+        btnRemover.textContent = "×"
+        btnRemover.title = "Guardar arma"
+        btnRemover.className = "text-stone-400 hover:text-red-400 font-bold px-1.5 text-sm"
+        btnRemover.onclick = () => {
+          estado.armas.splice(index, 1)
+          salvarEstado()
+        }
+
+        topo.append(badge, inputNome, btnRemover)
+
+        const config = document.createElement("div")
+        config.className = "grid grid-cols-3 gap-1.5 mb-2.5 text-[11px]"
+
+        const selectTipo = document.createElement("select")
+        selectTipo.className = "col-span-2 bg-stone-950 border border-stone-700 rounded px-1.5 py-1 text-stone-200"
+        for (const m of TIPOS_MUNICAO) {
+          const opt = document.createElement("option")
+          opt.value = m.id
+          opt.textContent = m.nome
+          opt.selected = arma.tipo === m.id
+          selectTipo.append(opt)
+        }
+        selectTipo.onchange = () => {
+          arma.tipo = selectTipo.value
+          salvarEstado()
+        }
+
+        const wrapCap = document.createElement("div")
+        wrapCap.className = "flex items-center gap-1"
+
+        const inputCap = document.createElement("input")
+        inputCap.type = "number"
+        inputCap.min = "1"
+        inputCap.max = "12"
+        inputCap.value = String(arma.capacidade)
+        inputCap.title = "Capacidade"
+        inputCap.className = "w-10 bg-stone-950 border border-stone-700 rounded px-1 py-1 text-center text-stone-200"
+        inputCap.onchange = () => {
+          arma.capacidade = Number(inputCap.value)
+          normalizarCamaras(arma)
+          salvarEstado()
+        }
+
+        const btnEstilo = document.createElement("button")
+        btnEstilo.textContent = arma.estilo === "tambor" ? "Tambor" : "Pente"
+        btnEstilo.className = "flex-1 bg-stone-800 hover:bg-stone-700 rounded py-1 text-[10px] text-amber-300"
+        btnEstilo.onclick = () => {
+          arma.estilo = arma.estilo === "tambor" ? "pente" : "tambor"
+          salvarEstado()
+        }
+
+        wrapCap.append(inputCap, btnEstilo)
+        config.append(selectTipo, wrapCap)
+
+        const corpo = document.createElement("div")
+        corpo.className = "flex items-center gap-3"
+
+        const visual = arma.estilo === "tambor" ? criarSvgTambor(arma) : criarVisualPente(arma)
+
+        const acoes = document.createElement("div")
+        acoes.className = "flex-1 flex flex-col gap-1.5"
+
+        const statusBalas = document.createElement("div")
+        statusBalas.className = "text-xs text-stone-300 font-mono"
+        statusBalas.textContent = `Carregadas: ${carregadas} / ${arma.capacidade}`
+
+        const btnAtirar = document.createElement("button")
+        btnAtirar.className = "w-full bg-red-800 hover:bg-red-700 text-white font-bold text-xs py-1.5 rounded transition"
+        btnAtirar.textContent = "ATIRAR (1 bala)"
+        btnAtirar.onclick = () => dispararArma(arma)
+
+        const btnRecarregar = document.createElement("button")
+        btnRecarregar.className = "w-full bg-amber-700 hover:bg-amber-600 text-stone-950 font-bold text-xs py-1.5 rounded transition"
+        btnRecarregar.textContent = "RECARREGAR"
+        btnRecarregar.onclick = () => recarregarArma(arma)
+
+        acoes.append(statusBalas, btnAtirar, btnRecarregar)
+        corpo.append(visual, acoes)
+        card.append(topo, config, corpo)
+        container.append(card)
+      })
+    }
+
+    function renderizar() {
+      renderizarMunicoes()
+      renderizarArmas()
+    }
+
+    document.getElementById("btn-nova-arma").onclick = () => {
+      if (estado.armas.length >= 4) return
+      estado.armas.push({
+        id: crypto.randomUUID(),
+        nome: `Arma ${estado.armas.length + 1}`,
+        tipo: "bala_curta",
+        estilo: "tambor",
+        capacidade: 6,
+        camaras: [true, true, true, true, true, true]
+      })
+      salvarEstado()
+    }
+
+    function classificarMunicaoT20(texto) {
+      const t = texto.toLowerCase()
+      if (t.includes("chumbo")) return "chumbo_grosso"
+      if (t.includes("balote")) return "balote"
+      if (t.includes("pesada") || t.includes("arcabuz")) return "bala_pesada"
+      if (t.includes("longa") || t.includes("mosquete") || t.includes("rifle")) return "bala_longa"
+      return "bala_curta"
+    }
+
+    function detectarCapacidade(texto) {
+      const t = texto.toLowerCase()
+      if (t.includes("revólver") || t.includes("revolver")) return 6
+      if (t.includes("mosquete") || t.includes("arcabuz") || t.includes("bacamarte")) return 1
+      return 1
+    }
+
+    document.getElementById("input-nimb").onchange = async (evento) => {
+      const arquivo = evento.target.files[0]
+      if (!arquivo) return
+
+      try {
+        const conteudo = await arquivo.text()
+        const ficha = JSON.parse(conteudo)
+        const novasArmas = []
+        const novasMunicoes = {
+          bala_curta: 0,
+          bala_longa: 0,
+          bala_pesada: 0,
+          balote: 0,
+          chumbo_grosso: 0
+        }
+
+        const possiveisListas = [
+          ficha.bag?.equipamentos,
+          ficha.equipamentos,
+          ficha.armas,
+          ficha.ataques
+        ].filter(Array.isArray)
+
+        const palavrasArma = ["pistola", "mosquete", "arcabuz", "bacamarte", "espingarda", "revólver", "revolver", "garrucha"]
+        const palavrasMunicao = ["bala", "balote", "chumbo", "cartucho", "munição", "municao"]
+
+        for (const lista of possiveisListas) {
+          for (const item of lista) {
+            const nome = String(item.nome || item.name || item.label || "")
+            const lower = nome.toLowerCase()
+            const qtd = Number(item.quantidade || item.qtd || item.count || 1)
+
+            if (palavrasMunicao.some((p) => lower.includes(p))) {
+              const tipo = classificarMunicaoT20(lower)
+              novasMunicoes[tipo] = novasMunicoes[tipo] + qtd
+            } else if (palavrasArma.some((p) => lower.includes(p)) && novasArmas.length < 4) {
+              const cap = detectarCapacidade(lower)
+              novasArmas.push({
+                id: crypto.randomUUID(),
+                nome: nome,
+                tipo: classificarMunicaoT20(lower),
+                estilo: cap > 2 ? "tambor" : "pente",
+                capacidade: cap,
+                camaras: Array.from({ length: cap }, () => true)
+              })
+            }
+          }
+        }
+
+        if (Object.values(novasMunicoes).some((v) => v > 0)) {
+          estado.municoes = novasMunicoes
+        }
+        if (novasArmas.length > 0) {
+          estado.armas = novasArmas
+        }
+
+        await salvarEstado()
+        if (obrPronto) {
+          const nomePersonagem = ficha.nome || "Personagem"
+          await OBR.notification.show(`Ficha de ${nomePersonagem} importada!`)
+        }
+      } catch (erro) {
+        if (obrPronto) {
+          await OBR.notification.show("Erro ao ler JSON do Fichas de Nimb", "ERROR")
+        }
+      }
+    }
+
+    async function sincronizarComSelecao() {
+      const selecao = await OBR.player.getSelection()
+      const statusEl = document.getElementById("alvo-status")
+
+      if (selecao && selecao.length > 0) {
+        tokenAtualId = selecao[0]
+        const itens = await OBR.scene.items.getItems([tokenAtualId])
+        if (itens.length > 0) {
+          const token = itens[0]
+          statusEl.textContent = `Token: ${token.name || "Selecionado"}`
+          if (token.metadata && token.metadata[META_KEY]) {
+            estado = token.metadata[META_KEY]
+          }
+          renderizar()
+          return
+        }
+      }
+
+      tokenAtualId = null
+      statusEl.textContent = "Modo local (selecione um token)"
+      const salvo = localStorage.getItem(META_KEY)
+      if (salvo) {
+        estado = JSON.parse(salvo)
+      }
+      renderizar()
+    }
+
+    const localSalvo = localStorage.getItem(META_KEY)
+    if (localSalvo) {
+      estado = JSON.parse(localSalvo)
+    }
+    renderizar()
+
+    OBR.onReady(async () => {
+      obrPronto = true
+      await sincronizarComSelecao()
+      OBR.player.onChange(() => {
+        sincronizarComSelecao()
+      })
+    })
+  </script>
+</body>
+</html>
