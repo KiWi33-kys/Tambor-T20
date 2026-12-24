@@ -10,97 +10,160 @@
 
     const META_KEY = "t20-tambor/estado"
     const ICON_URL = "https://kiwi33-kys.github.io/Tambor-T20/icon-mono.svg"
+    const COR_PADRAO = "#fbbf24"
+    const MAX_ATALHOS = 8
 
-    OBR.onReady(() => {
-      OBR.contextMenu.create({
-        id: "t20-tambor/atirar",
-        icons: [
-          {
-            icon: ICON_URL,
-            label: "Atirar (Mão 1)",
-            filter: {
-              every: [
-                { key: "layer", value: "CHARACTER" },
-                { key: ["metadata", META_KEY], value: undefined, operator: "!=" }
-              ]
-            }
-          }
-        ],
-        async onClick(context) {
-          const token = context.items[0]
-          if (!token || !token.metadata[META_KEY]) return
+    async function dispararPorIndice(token, idx) {
+      if (!token || !token.metadata || !token.metadata[META_KEY]) return
 
-          const estado = JSON.parse(JSON.stringify(token.metadata[META_KEY]))
-          const arma = estado.armas && estado.armas[0]
-          if (!arma) {
-            await OBR.notification.show("Nenhuma arma empunhada na Mão 1", "WARNING")
-            return
-          }
+      const estado = JSON.parse(JSON.stringify(token.metadata[META_KEY]))
+      const arma = estado.armas && estado.armas[idx]
+      if (!arma) {
+        await OBR.notification.show(`Nenhuma arma na Mão ${idx + 1}`, "WARNING")
+        return
+      }
 
-          const idx = arma.camaras.findIndex(Boolean)
-          if (idx === -1) {
-            await OBR.notification.show(`${arma.nome}: *CLIQUE* (Tambor vazio!)`, "ERROR")
-            return
-          }
+      const idxCarregada = arma.camaras.findIndex(Boolean)
+      if (idxCarregada === -1) {
+        await OBR.notification.show(`${arma.nome}: *CLIQUE* (Tambor vazio!)`, "ERROR")
+        return
+      }
 
-          arma.camaras[idx] = false
-          const restantes = arma.camaras.filter(Boolean).length
+      const balaAtual = arma.camaras[idxCarregada]
+      const infoEfeito = balaAtual && typeof balaAtual === "object" && balaAtual.efeito
+        ? ` [${balaAtual.efeito}]`
+        : ""
 
-          await OBR.scene.items.updateItems([token.id], (itens) => {
-            for (const item of itens) {
-              item.metadata[META_KEY] = estado
-            }
-          })
+      arma.camaras[idxCarregada] = null
+      const restantes = arma.camaras.filter(Boolean).length
 
-          await OBR.notification.show(`${arma.nome} disparou! (${restantes}/${arma.capacidade})`)
+      await OBR.scene.items.updateItems([token.id], (itens) => {
+        for (const item of itens) {
+          item.metadata[META_KEY] = estado
         }
       })
 
-      OBR.contextMenu.create({
-        id: "t20-tambor/recarregar",
-        icons: [
-          {
-            icon: ICON_URL,
-            label: "Recarregar (Mão 1)",
-            filter: {
-              every: [
-                { key: "layer", value: "CHARACTER" },
-                { key: ["metadata", META_KEY], value: undefined, operator: "!=" }
-              ]
-            }
-          }
-        ],
-        async onClick(context) {
-          const token = context.items[0]
-          if (!token || !token.metadata[META_KEY]) return
+      await OBR.notification.show(`${arma.nome} disparou${infoEfeito}! (${restantes}/${arma.capacidade})`)
+    }
 
-          const estado = JSON.parse(JSON.stringify(token.metadata[META_KEY]))
-          const arma = estado.armas && estado.armas[0]
-          if (!arma) return
+    async function recarregarPorIndice(token, idx) {
+      if (!token || !token.metadata || !token.metadata[META_KEY]) return
 
-          let estoque = estado.municoes[arma.tipo] || 0
-          if (estoque <= 0) {
-            await OBR.notification.show("Sem munição compatível na mochila!", "WARNING")
-            return
-          }
+      const estado = JSON.parse(JSON.stringify(token.metadata[META_KEY]))
+      const arma = estado.armas && estado.armas[idx]
+      if (!arma) return
 
-          arma.camaras = arma.camaras.map((cheia) => {
-            if (!cheia && estoque > 0) {
-              estoque = estoque - 1
-              return true
-            }
-            return cheia
-          })
-          estado.municoes[arma.tipo] = estoque
+      if (arma.camaras.every(Boolean)) {
+        await OBR.notification.show(`${arma.nome} já está totalmente carregada!`)
+        return
+      }
 
-          await OBR.scene.items.updateItems([token.id], (itens) => {
-            for (const item of itens) {
-              item.metadata[META_KEY] = estado
-            }
-          })
+      let estoque = (estado.municoes && estado.municoes[arma.tipo]) || 0
+      if (estoque <= 0) {
+        await OBR.notification.show("Sem munição compatível na mochila!", "WARNING")
+        return
+      }
 
-          await OBR.notification.show(`${arma.nome} recarregada!`)
+      arma.camaras = arma.camaras.map((atual) => {
+        if (!atual && estoque > 0) {
+          estoque = estoque - 1
+          return { cor: COR_PADRAO, efeito: "" }
         }
+        return atual
+      })
+
+      estado.municoes[arma.tipo] = estoque
+
+      await OBR.scene.items.updateItems([token.id], (itens) => {
+        for (const item of itens) {
+          item.metadata[META_KEY] = estado
+        }
+      })
+
+      const acao = arma.acaoRecarga || "Padrão"
+      await OBR.notification.show(`${arma.nome} recarregada! (Ação ${acao})`)
+    }
+
+    async function registrarMenus(armas = []) {
+      for (let idx = 0; idx < MAX_ATALHOS; idx++) {
+        const arma = armas[idx]
+        const carregadas = arma && Array.isArray(arma.camaras)
+          ? arma.camaras.filter(Boolean).length
+          : 0
+
+        const labelAtirar = arma
+          ? `Atirar: ${arma.nome} (${carregadas}/${arma.capacidade})`
+          : `Atirar (Mão ${idx + 1})`
+
+        const labelRecarregar = arma
+          ? `Recarregar: ${arma.nome} (${arma.acaoRecarga || "Padrão"})`
+          : `Recarregar (Mão ${idx + 1})`
+
+        const filtro = {
+          every: [
+            { key: "layer", value: "CHARACTER" },
+            { key: ["metadata", META_KEY, "armas", idx], value: undefined, operator: "!=" }
+          ]
+        }
+
+        await OBR.contextMenu.create({
+          id: `t20-tambor/atirar-${idx}`,
+          icons: [
+            {
+              icon: ICON_URL,
+              label: labelAtirar,
+              filter: filtro
+            }
+          ],
+          async onClick(context) {
+            await dispararPorIndice(context.items[0], idx)
+          }
+        })
+
+        await OBR.contextMenu.create({
+          id: `t20-tambor/recarregar-${idx}`,
+          icons: [
+            {
+              icon: ICON_URL,
+              label: labelRecarregar,
+              filter: filtro
+            }
+          ],
+          async onClick(context) {
+            await recarregarPorIndice(context.items[0], idx)
+          }
+        })
+      }
+    }
+
+    async function atualizarLabelsComSelecao() {
+      const selecao = await OBR.player.getSelection()
+      if (!selecao || selecao.length === 0) {
+        await registrarMenus([])
+        return
+      }
+
+      const itens = await OBR.scene.items.getItems([selecao[0]])
+      if (itens.length === 0) {
+        await registrarMenus([])
+        return
+      }
+
+      const estado = itens[0].metadata && itens[0].metadata[META_KEY]
+      const armas = estado && Array.isArray(estado.armas) ? estado.armas : []
+      await registrarMenus(armas)
+    }
+
+    OBR.onReady(async () => {
+      await registrarMenus([])
+      await atualizarLabelsComSelecao()
+
+      OBR.player.onChange(() => {
+        atualizarLabelsComSelecao()
+      })
+
+      OBR.scene.items.onChange(() => {
+        atualizarLabelsComSelecao()
       })
     })
   </script>
