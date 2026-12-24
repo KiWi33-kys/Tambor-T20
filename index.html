@@ -7,15 +7,21 @@
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-stone-950 text-stone-100 p-3 font-sans select-none">
-  <div class="flex items-center justify-between border-b border-amber-700/50 pb-2 mb-3">
-    <div>
+  <div class="flex items-center justify-between gap-2 border-b border-amber-700/50 pb-2 mb-3">
+    <div class="min-w-0">
       <h1 class="text-base font-bold text-amber-400 tracking-wide">TAMBOR T20</h1>
-      <p id="alvo-status" class="text-[11px] text-stone-400">Modo local (selecione um token)</p>
+      <p id="alvo-status" class="text-[11px] text-stone-400 truncate">Modo local (selecione um token)</p>
+      <p id="nimb-status" class="text-[10px] text-emerald-400 hidden truncate"></p>
     </div>
-    <label class="cursor-pointer bg-amber-700 hover:bg-amber-600 text-stone-950 font-bold text-xs px-2.5 py-1.5 rounded transition">
-      Importar Nimb
-      <input id="input-nimb" type="file" accept=".json" class="hidden" />
-    </label>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="btn-sync-nimb" title="Puxar armas e munições da ficha vinculada ao token" class="bg-emerald-700 hover:bg-emerald-600 text-stone-950 font-bold text-[11px] px-2 py-1.5 rounded transition">
+        Sincronizar Nimb
+      </button>
+      <label title="Importar arquivo JSON exportado do Fichas de Nimb" class="cursor-pointer bg-amber-700 hover:bg-amber-600 text-stone-950 font-bold text-[11px] px-2 py-1.5 rounded transition">
+        JSON
+        <input id="input-nimb" type="file" accept=".json" class="hidden" />
+      </label>
+    </div>
   </div>
 
   <div class="bg-stone-900 border border-stone-800 rounded-lg p-2.5 mb-3">
@@ -24,7 +30,7 @@
   </div>
 
   <div class="flex items-center justify-between mb-2">
-    <h2 class="text-xs font-bold uppercase text-amber-500">Armas Empunhadas (<span id="contagem-armas">0</span>/4)</h2>
+    <h2 class="text-xs font-bold uppercase text-amber-500">Armas Empunhadas (<span id="contagem-armas">0</span>)</h2>
     <button id="btn-nova-arma" class="bg-stone-800 hover:bg-stone-700 border border-amber-600/50 text-amber-300 text-xs font-semibold px-2.5 py-1 rounded">
       + Empunhar Arma
     </button>
@@ -84,7 +90,7 @@
     }
 
     function normalizarCamaras(arma) {
-      const cap = Math.max(1, Math.min(12, Number(arma.capacidade) || 1))
+      const cap = Math.max(1, Math.min(20, Number(arma.capacidade) || 1))
       arma.capacidade = cap
       const atuais = Array.isArray(arma.camaras) ? arma.camaras : []
       arma.camaras = Array.from({ length: cap }, (_, i) => Boolean(atuais[i]))
@@ -163,8 +169,8 @@
       eixo.setAttribute("fill", "#57534e")
       svg.append(eixo)
 
-      const raio = cap === 1 ? 0 : 27
-      const raioBala = cap <= 6 ? 8 : 6
+      const raio = cap === 1 ? 0 : 28
+      const raioBala = cap <= 6 ? 8 : cap <= 10 ? 6 : 4.5
 
       arma.camaras.forEach((carregada, idx) => {
         const angulo = (idx / cap) * Math.PI * 2 - Math.PI / 2
@@ -189,7 +195,7 @@
 
     function criarVisualPente(arma) {
       const box = document.createElement("div")
-      box.className = "flex flex-wrap gap-1.5 items-center justify-center w-24 shrink-0 p-1 bg-stone-950 rounded border border-stone-800"
+      box.className = "flex flex-wrap gap-1.5 items-center justify-center w-24 shrink-0 p-1.5 bg-stone-950 rounded border border-stone-800"
 
       arma.camaras.forEach((carregada, idx) => {
         const bala = document.createElement("button")
@@ -263,11 +269,8 @@
     function renderizarArmas() {
       const container = document.getElementById("lista-armas")
       const contador = document.getElementById("contagem-armas")
-      const btnNova = document.getElementById("btn-nova-arma")
 
       contador.textContent = String(estado.armas.length)
-      btnNova.disabled = estado.armas.length >= 4
-      btnNova.classList.toggle("opacity-40", estado.armas.length >= 4)
       container.innerHTML = ""
 
       estado.armas.forEach((arma, index) => {
@@ -281,7 +284,7 @@
         topo.className = "flex items-center gap-1.5 mb-2"
 
         const badge = document.createElement("span")
-        badge.className = "text-[10px] font-bold bg-amber-950 text-amber-400 border border-amber-800 px-1.5 py-0.5 rounded"
+        badge.className = "text-[10px] font-bold bg-amber-950 text-amber-400 border border-amber-800 px-1.5 py-0.5 rounded shrink-0"
         badge.textContent = `Mão ${index + 1}`
 
         const inputNome = document.createElement("input")
@@ -326,7 +329,7 @@
         const inputCap = document.createElement("input")
         inputCap.type = "number"
         inputCap.min = "1"
-        inputCap.max = "12"
+        inputCap.max = "20"
         inputCap.value = String(arma.capacidade)
         inputCap.title = "Capacidade"
         inputCap.className = "w-10 bg-stone-950 border border-stone-700 rounded px-1 py-1 text-center text-stone-200"
@@ -382,7 +385,6 @@
     }
 
     document.getElementById("btn-nova-arma").onclick = () => {
-      if (estado.armas.length >= 4) return
       estado.armas.push({
         id: crypto.randomUUID(),
         nome: `Arma ${estado.armas.length + 1}`,
@@ -406,8 +408,122 @@
     function detectarCapacidade(texto) {
       const t = texto.toLowerCase()
       if (t.includes("revólver") || t.includes("revolver")) return 6
-      if (t.includes("mosquete") || t.includes("arcabuz") || t.includes("bacamarte")) return 1
+      if (t.includes("garrucha")) return 2
+      if (t.includes("mosquete") || t.includes("arcabuz") || t.includes("bacamarte") || t.includes("pistola")) return 1
       return 1
+    }
+
+    function localizarDadosNimbNoToken(metadata) {
+      if (!metadata || typeof metadata !== "object") return null
+
+      for (const [chave, valor] of Object.entries(metadata)) {
+        if (chave === META_KEY || !valor || typeof valor !== "object") continue
+
+        const chaveLower = chave.toLowerCase()
+        const candidatos = [valor, valor.ficha, valor.sheet, valor.character, valor.data].filter(
+          (obj) => obj && typeof obj === "object"
+        )
+
+        for (const obj of candidatos) {
+          if (
+            chaveLower.includes("nimb") ||
+            chaveLower.includes("ficha") ||
+            Array.isArray(obj.equipamentos) ||
+            Array.isArray(obj.ataques) ||
+            Array.isArray(obj.armas) ||
+            (obj.bag && Array.isArray(obj.bag.equipamentos))
+          ) {
+            return obj
+          }
+        }
+      }
+
+      return null
+    }
+
+    function aplicarFichaNimb(ficha) {
+      const novasArmas = []
+      const novasMunicoes = {
+        bala_curta: 0,
+        bala_longa: 0,
+        bala_pesada: 0,
+        balote: 0,
+        chumbo_grosso: 0
+      }
+
+      const possiveisListas = [
+        ficha.bag?.equipamentos,
+        ficha.equipamentos,
+        ficha.armas,
+        ficha.ataques,
+        ficha.inventario
+      ].filter(Array.isArray)
+
+      const palavrasArma = ["pistola", "mosquete", "arcabuz", "bacamarte", "espingarda", "revólver", "revolver", "garrucha", "canhão", "canhao"]
+      const palavrasMunicao = ["bala", "balote", "chumbo", "cartucho", "munição", "municao"]
+
+      for (const lista of possiveisListas) {
+        for (const item of lista) {
+          if (!item || typeof item !== "object") continue
+          const nome = String(item.nome || item.name || item.label || item.titulo || "")
+          const lower = nome.toLowerCase()
+          const qtd = Number(item.quantidade || item.qtd || item.count || item.amount || 1)
+
+          if (palavrasMunicao.some((p) => lower.includes(p))) {
+            const tipo = classificarMunicaoT20(lower)
+            novasMunicoes[tipo] = novasMunicoes[tipo] + qtd
+          } else if (palavrasArma.some((p) => lower.includes(p))) {
+            const cap = detectarCapacidade(lower)
+            novasArmas.push({
+              id: crypto.randomUUID(),
+              nome: nome,
+              tipo: classificarMunicaoT20(lower),
+              estilo: cap > 2 ? "tambor" : "pente",
+              capacidade: cap,
+              camaras: Array.from({ length: cap }, () => true)
+            })
+          }
+        }
+      }
+
+      const achouMunicao = Object.values(novasMunicoes).some((v) => v > 0)
+      const achouArma = novasArmas.length > 0
+
+      if (achouMunicao) {
+        estado.municoes = novasMunicoes
+      }
+      if (achouArma) {
+        estado.armas = novasArmas
+      }
+
+      return { achouMunicao, achouArma, nomeFicha: ficha.nome || ficha.name || "Personagem" }
+    }
+
+    document.getElementById("btn-sync-nimb").onclick = async () => {
+      if (!obrPronto || !tokenAtualId) {
+        if (obrPronto) {
+          await OBR.notification.show("Selecione um token no mapa primeiro!", "WARNING")
+        }
+        return
+      }
+
+      const itens = await OBR.scene.items.getItems([tokenAtualId])
+      if (itens.length === 0) return
+
+      const dadosNimb = localizarDadosNimbNoToken(itens[0].metadata)
+      if (!dadosNimb) {
+        await OBR.notification.show("Nenhuma ficha do Nimb encontrada neste token. Use o botão JSON.", "WARNING")
+        return
+      }
+
+      const resultado = aplicarFichaNimb(dadosNimb)
+      await salvarEstado()
+
+      if (resultado.achouArma || resultado.achouMunicao) {
+        await OBR.notification.show(`Sincronizado com ${resultado.nomeFicha}!`)
+      } else {
+        await OBR.notification.show(`Ficha de ${resultado.nomeFicha} lida, mas sem armas de fogo ou balas.`, "WARNING")
+      }
     }
 
     document.getElementById("input-nimb").onchange = async (evento) => {
@@ -417,59 +533,10 @@
       try {
         const conteudo = await arquivo.text()
         const ficha = JSON.parse(conteudo)
-        const novasArmas = []
-        const novasMunicoes = {
-          bala_curta: 0,
-          bala_longa: 0,
-          bala_pesada: 0,
-          balote: 0,
-          chumbo_grosso: 0
-        }
-
-        const possiveisListas = [
-          ficha.bag?.equipamentos,
-          ficha.equipamentos,
-          ficha.armas,
-          ficha.ataques
-        ].filter(Array.isArray)
-
-        const palavrasArma = ["pistola", "mosquete", "arcabuz", "bacamarte", "espingarda", "revólver", "revolver", "garrucha"]
-        const palavrasMunicao = ["bala", "balote", "chumbo", "cartucho", "munição", "municao"]
-
-        for (const lista of possiveisListas) {
-          for (const item of lista) {
-            const nome = String(item.nome || item.name || item.label || "")
-            const lower = nome.toLowerCase()
-            const qtd = Number(item.quantidade || item.qtd || item.count || 1)
-
-            if (palavrasMunicao.some((p) => lower.includes(p))) {
-              const tipo = classificarMunicaoT20(lower)
-              novasMunicoes[tipo] = novasMunicoes[tipo] + qtd
-            } else if (palavrasArma.some((p) => lower.includes(p)) && novasArmas.length < 4) {
-              const cap = detectarCapacidade(lower)
-              novasArmas.push({
-                id: crypto.randomUUID(),
-                nome: nome,
-                tipo: classificarMunicaoT20(lower),
-                estilo: cap > 2 ? "tambor" : "pente",
-                capacidade: cap,
-                camaras: Array.from({ length: cap }, () => true)
-              })
-            }
-          }
-        }
-
-        if (Object.values(novasMunicoes).some((v) => v > 0)) {
-          estado.municoes = novasMunicoes
-        }
-        if (novasArmas.length > 0) {
-          estado.armas = novasArmas
-        }
-
+        const resultado = aplicarFichaNimb(ficha)
         await salvarEstado()
         if (obrPronto) {
-          const nomePersonagem = ficha.nome || "Personagem"
-          await OBR.notification.show(`Ficha de ${nomePersonagem} importada!`)
+          await OBR.notification.show(`Ficha de ${resultado.nomeFicha} importada!`)
         }
       } catch (erro) {
         if (obrPronto) {
@@ -481,6 +548,7 @@
     async function sincronizarComSelecao() {
       const selecao = await OBR.player.getSelection()
       const statusEl = document.getElementById("alvo-status")
+      const nimbEl = document.getElementById("nimb-status")
 
       if (selecao && selecao.length > 0) {
         tokenAtualId = selecao[0]
@@ -488,9 +556,24 @@
         if (itens.length > 0) {
           const token = itens[0]
           statusEl.textContent = `Token: ${token.name || "Selecionado"}`
+
+          const dadosNimb = localizarDadosNimbNoToken(token.metadata)
+          if (dadosNimb) {
+            const nomeFicha = dadosNimb.nome || dadosNimb.name || "Vinculada"
+            nimbEl.textContent = `Ficha Nimb detectada: ${nomeFicha}`
+            nimbEl.classList.remove("hidden")
+          } else {
+            nimbEl.classList.add("hidden")
+          }
+
           if (token.metadata && token.metadata[META_KEY]) {
             estado = token.metadata[META_KEY]
+          } else if (dadosNimb) {
+            aplicarFichaNimb(dadosNimb)
+            await salvarEstado()
+            return
           }
+
           renderizar()
           return
         }
@@ -498,6 +581,7 @@
 
       tokenAtualId = null
       statusEl.textContent = "Modo local (selecione um token)"
+      nimbEl.classList.add("hidden")
       const salvo = localStorage.getItem(META_KEY)
       if (salvo) {
         estado = JSON.parse(salvo)
