@@ -23,9 +23,52 @@
         return
       }
 
+      if (arma.estilo === "tambor") {
+        const balaAlinhada = arma.camaras[0]
+        const tinhaAlgumaBala = arma.camaras.some(Boolean)
+
+        if (balaAlinhada) {
+          const infoEfeito = typeof balaAlinhada === "object" && balaAlinhada.efeito
+            ? ` [${balaAlinhada.efeito}]`
+            : ""
+          arma.camaras[0] = null
+
+          if (arma.capacidade > 1) {
+            const disparada = arma.camaras.shift()
+            arma.camaras.push(disparada)
+          }
+
+          const restantes = arma.camaras.filter(Boolean).length
+
+          await OBR.scene.items.updateItems([token.id], (itens) => {
+            for (const item of itens) {
+              item.metadata[META_KEY] = estado
+            }
+          })
+
+          await OBR.notification.show(`${arma.nome} disparou${infoEfeito}! (${restantes}/${arma.capacidade})`)
+          return
+        }
+
+        if (arma.capacidade > 1) {
+          const vazia = arma.camaras.shift()
+          arma.camaras.push(vazia)
+        }
+
+        await OBR.scene.items.updateItems([token.id], (itens) => {
+          for (const item of itens) {
+            item.metadata[META_KEY] = estado
+          }
+        })
+
+        const aviso = tinhaAlgumaBala ? "Câmara vazia!" : "Tambor vazio!"
+        await OBR.notification.show(`${arma.nome}: *CLIQUE* (${aviso})`, "ERROR")
+        return
+      }
+
       const idxCarregada = arma.camaras.findIndex(Boolean)
       if (idxCarregada === -1) {
-        await OBR.notification.show(`${arma.nome}: *CLIQUE* (Tambor vazio!)`, "ERROR")
+        await OBR.notification.show(`${arma.nome}: *CLIQUE* (Pente vazio!)`, "ERROR")
         return
       }
 
