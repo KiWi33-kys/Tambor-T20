@@ -9,9 +9,42 @@
     import OBR from "https://esm.sh/@owlbear-rodeo/sdk"
 
     const META_KEY = "t20-tambor/estado"
+    const ROOM_PROFILES_KEY = "t20-tambor/perfis-por-nome"
     const ICON_URL = "https://kiwi33-kys.github.io/Tambor-T20/icon-mono.svg"
     const COR_PADRAO = "#fbbf24"
     const SLOTS = [0, 1, 2, 3, 4, 5, 6, 7]
+
+    function chavePerfilPorNome(nome) {
+      const limpo = String(nome || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .trim()
+      if (!limpo || limpo === "character" || limpo === "token" || limpo === "selecionado") {
+        return ""
+      }
+      return limpo
+    }
+
+    async function salvarBackupSala(token, dadosEstado) {
+      const chave = chavePerfilPorNome(token && token.name)
+      if (!chave) return
+      try {
+        const roomMeta = await OBR.room.getMetadata()
+        const existentes = (roomMeta && roomMeta[ROOM_PROFILES_KEY]) || {}
+        const atualizados = {
+          ...existentes,
+          [chave]: {
+            nomeOriginal: String(token.name).trim(),
+            atualizadoEm: Date.now(),
+            estado: JSON.parse(JSON.stringify(dadosEstado))
+          }
+        }
+        await OBR.room.setMetadata({ [ROOM_PROFILES_KEY]: atualizados })
+      } catch (e) {
+        // Ignora erro caso a sala restrinja metadados
+      }
+    }
 
     async function dispararPorIndice(token, idx) {
       if (!token || !token.metadata || !token.metadata[META_KEY]) return
@@ -45,6 +78,7 @@
               item.metadata[META_KEY] = estado
             }
           })
+          await salvarBackupSala(token, estado)
 
           await OBR.notification.show(`${arma.nome} disparou${infoEfeito}! (${restantes}/${arma.capacidade})`)
           return
@@ -60,6 +94,7 @@
             item.metadata[META_KEY] = estado
           }
         })
+        await salvarBackupSala(token, estado)
 
         const aviso = tinhaAlgumaBala ? "Câmara vazia!" : "Tambor vazio!"
         await OBR.notification.show(`${arma.nome}: *CLIQUE* (${aviso})`, "ERROR")
@@ -85,6 +120,7 @@
           item.metadata[META_KEY] = estado
         }
       })
+      await salvarBackupSala(token, estado)
 
       await OBR.notification.show(`${arma.nome} disparou${infoEfeito}! (${restantes}/${arma.capacidade})`)
     }
@@ -122,6 +158,7 @@
           item.metadata[META_KEY] = estado
         }
       })
+      await salvarBackupSala(token, estado)
 
       const acao = arma.acaoRecarga || "Padrão"
       await OBR.notification.show(`${arma.nome} recarregada! (Ação ${acao})`)
