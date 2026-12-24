@@ -8,9 +8,17 @@
 </head>
 <body class="bg-stone-950 text-stone-100 p-3 font-sans select-none">
   <div class="flex items-center justify-between gap-2 border-b border-amber-700/50 pb-2 mb-3">
-    <div class="min-w-0">
-      <h1 class="text-base font-bold text-amber-400 tracking-wide">TAMBOR T20</h1>
-      <p id="alvo-status" class="text-[11px] text-stone-400 truncate">Modo local (selecione um token)</p>
+    <div class="min-w-0 flex-1">
+      <div class="flex items-center gap-1.5">
+        <h1 class="text-base font-bold text-amber-400 tracking-wide">TAMBOR T20</h1>
+        <span id="badge-fixado" class="hidden text-[9px] uppercase font-bold bg-amber-900/60 text-amber-300 border border-amber-700/50 px-1.5 py-0.5 rounded">Fixado</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <p id="alvo-status" class="text-[11px] text-stone-300 truncate">Modo local (clique em um token)</p>
+        <button id="btn-desvincular" title="Soltar token atual" class="hidden text-[10px] text-stone-400 hover:text-red-400 underline shrink-0">
+          Desvincular
+        </button>
+      </div>
       <p id="nimb-status" class="text-[10px] text-emerald-400 hidden truncate"></p>
     </div>
     <div class="flex items-center gap-1.5 shrink-0">
@@ -22,6 +30,14 @@
         <input id="input-nimb" type="file" accept=".json" class="hidden" />
       </label>
     </div>
+  </div>
+
+  <div id="barra-perfis" class="hidden bg-stone-900/80 border border-stone-800 rounded-lg px-2.5 py-1.5 mb-3 flex items-center justify-between gap-2">
+    <span class="text-[10px] text-stone-400 shrink-0">Perfis salvos:</span>
+    <select id="select-perfil" class="flex-1 min-w-0 bg-stone-950 border border-stone-700 rounded px-1.5 py-0.5 text-[11px] text-stone-200"></select>
+    <button id="btn-carregar-perfil" class="bg-stone-800 hover:bg-stone-700 border border-amber-700/40 text-amber-300 text-[10px] font-semibold px-2 py-0.5 rounded shrink-0">
+      Aplicar
+    </button>
   </div>
 
   <div class="bg-stone-900 border border-stone-800 rounded-lg p-2.5 mb-3">
@@ -42,6 +58,8 @@
     import OBR from "https://esm.sh/@owlbear-rodeo/sdk"
 
     const META_KEY = "t20-tambor/estado"
+    const ROOM_PROFILES_KEY = "t20-tambor/perfis-por-nome"
+    const LOCAL_PROFILES_KEY = "t20-tambor/perfis-locais"
     const COR_PADRAO = "#fbbf24"
 
     const TIPOS_MUNICAO = [
@@ -93,18 +111,131 @@
 
     let estado = estadoPadrao()
     let tokenAtualId = null
+    let tokenAtualNome = ""
     let obrPronto = false
     let editorAtivo = null
+    let salvandoInternamente = false
     const animacaoGiro = new Map()
+
+    function normalizarTexto(texto) {
+      return String(texto || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .trim()
+    }
+
+    function chavePerfilPorNome(nome) {
+      const limpo = normalizarTexto(nome)
+      if (!limpo || limpo === "character" || limpo === "token" || limpo === "selecionado") {
+        return ""
+      }
+      return limpo
+    }
+
+    function lerPerfisLocais() {
+      try {
+        const bruto = localStorage.getItem(LOCAL_PROFILES_KEY)
+        const parsed = bruto ? JSON.parse(bruto) : {}
+        return parsed && typeof parsed === "object" ? parsed : {}
+      } catch (e) {
+        return {}
+      }
+    }
+
+    async function obterTodosPerfisSalvos() {
+      const locais = lerPerfisLocais()
+      if (!obrPronto) return locais
+
+      try {
+        const roomMeta = await OBR.room.getMetadata()
+        const daSala = roomMeta && roomMeta[ROOM_PROFILES_KEY]
+        if (daSala && typeof daSala === "object") {
+          return { ...locais, ...daSala }
+        }
+      } catch (e) {
+        return locais
+      }
+      return locais
+    }
+
+    async function salvarPerfilPorNome(nomeToken, dadosEstado) {
+      const chave = chavePerfilPorNome(nomeToken)
+      if (!chave) return
+
+      const registro = {
+        nomeOriginal: String(nomeToken).trim(),
+        atualizadoEm: Date.now(),
+        estado: JSON.parse(JSON.stringify(dadosEstado))
+      }
+
+      const locais = lerPerfisLocais()
+      locais[chave] = registro
+      localStorage.setItem(LOCAL_PROFILES_KEY, JSON.stringify(locais))
+
+      if (obrPronto) {
+        try {
+          const roomMeta = await OBR.room.getMetadata()
+          const existentes = (roomMeta && roomMeta[ROOM_PROFILES_KEY]) || {}
+          const atualizados = { ...existentes, [chave]: registro }
+          await OBR.room.setMetadata({ [ROOM_PROFILES_KEY]: atualizados })
+        } catch (e) {
+          // Mantem backup local caso a sala restrinja escrita
+        }
+      }
+
+      await atualizarBarraPerfis()
+    }
+
+    async function atualizarBarraPerfis() {
+      const barra = document.getElementById("barra-perfis")
+      const select = document.getElementById("select-perfil")
+      const perfis = await obterTodosPerfisSalvos()
+      const entradas = Object.entries(perfis)
+
+      if (entradas.length === 0) {
+        barra.classList.add("hidden")
+        return
+      }
+
+      const valorAnterior = select.value
+      select.innerHTML = ""
+
+      for (const [chave, info] of entradas) {
+        const opt = document.createElement("option")
+        opt.value = chave
+        const qtdArmas = info.estado && Array.isArray(info.estado.armas) ? info.estado.armas.length : 0
+        opt.textContent = `${info.nomeOriginal || chave} (${qtdArmas} arma${qtdArmas === 1 ? "" : "s"})`
+        select.append(opt)
+      }
+
+      if (valorAnterior && perfis[valorAnterior]) {
+        select.value = valorAnterior
+      } else if (tokenAtualNome && perfis[chavePerfilPorNome(tokenAtualNome)]) {
+        select.value = chavePerfilPorNome(tokenAtualNome)
+      }
+
+      barra.classList.remove("hidden")
+    }
 
     async function salvarEstado() {
       localStorage.setItem(META_KEY, JSON.stringify(estado))
       if (obrPronto && tokenAtualId) {
-        await OBR.scene.items.updateItems([tokenAtualId], (itens) => {
-          for (const item of itens) {
-            item.metadata[META_KEY] = JSON.parse(JSON.stringify(estado))
+        salvandoInternamente = true
+        try {
+          await OBR.scene.items.updateItems([tokenAtualId], (itens) => {
+            for (const item of itens) {
+              item.metadata[META_KEY] = JSON.parse(JSON.stringify(estado))
+            }
+          })
+          if (tokenAtualNome) {
+            await salvarPerfilPorNome(tokenAtualNome, estado)
           }
-        })
+        } finally {
+          setTimeout(() => {
+            salvandoInternamente = false
+          }, 150)
+        }
       }
       renderizar()
     }
@@ -155,7 +286,7 @@
         }
 
         const valor = document.createElement("span")
-        valor.className = "w-7 text-center font-mono font-bold text-amber-400"
+        valor.className = "w-8 text-center font-mono font-bold text-amber-400"
         valor.textContent = String(qtd)
 
         const btnMais = document.createElement("button")
@@ -743,6 +874,32 @@
       })
     }
 
+    function atualizarCabecalhoAlvo(detectouNimb = false, nomeFichaNimb = "") {
+      const statusEl = document.getElementById("alvo-status")
+      const badgeFixado = document.getElementById("badge-fixado")
+      const btnDesvincular = document.getElementById("btn-desvincular")
+      const nimbEl = document.getElementById("nimb-status")
+
+      if (tokenAtualId) {
+        statusEl.textContent = `Token: ${tokenAtualNome || "Selecionado"}`
+        badgeFixado.classList.remove("hidden")
+        btnDesvincular.classList.remove("hidden")
+      } else {
+        statusEl.textContent = "Modo local (clique em um token)"
+        badgeFixado.classList.add("hidden")
+        btnDesvincular.classList.add("hidden")
+      }
+
+      if (detectouNimb) {
+        nimbEl.textContent = nomeFichaNimb
+          ? `Extensão Nimb detectada (${nomeFichaNimb})`
+          : "Extensão Nimb detectada no token"
+        nimbEl.classList.remove("hidden")
+      } else {
+        nimbEl.classList.add("hidden")
+      }
+    }
+
     function renderizar() {
       renderizarMunicoes()
       renderizarArmas()
@@ -761,11 +918,31 @@
       salvarEstado()
     }
 
-    function normalizarTexto(texto) {
-      return String(texto || "")
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
+    document.getElementById("btn-desvincular").onclick = () => {
+      tokenAtualId = null
+      tokenAtualNome = ""
+      const salvo = localStorage.getItem(META_KEY)
+      if (salvo) {
+        estado = JSON.parse(salvo)
+      }
+      atualizarCabecalhoAlvo(false)
+      renderizar()
+    }
+
+    document.getElementById("btn-carregar-perfil").onclick = async () => {
+      const select = document.getElementById("select-perfil")
+      const chave = select.value
+      if (!chave) return
+
+      const perfis = await obterTodosPerfisSalvos()
+      const perfil = perfis[chave]
+      if (!perfil || !perfil.estado) return
+
+      estado = JSON.parse(JSON.stringify(perfil.estado))
+      await salvarEstado()
+      if (obrPronto) {
+        await OBR.notification.show(`Perfil "${perfil.nomeOriginal}" aplicado!`)
+      }
     }
 
     function extrairCapacidadeCustomizada(nome) {
@@ -777,7 +954,7 @@
     }
 
     function limparSufixoCapacidade(nome) {
-      return String(nome || "").replace(/\/\s*\d+\s*$/, "").trim()
+      return String(nome || "").replace(/\s*\/\s*\d+\s*$/, "").trim()
     }
 
     function classificarMunicaoT20(texto) {
@@ -807,65 +984,83 @@
       return "Padrão"
     }
 
-    function extrairQuantidadeItem(item) {
-      const bruto = item.quantidade ?? item.qtd ?? item.count ?? item.amount ?? 1
-      const num = Number(bruto)
-      return Number.isFinite(num) && num > 0 ? num : 1
-    }
-
-    function localizarDadosNimbNoToken(metadata) {
-      if (!metadata || typeof metadata !== "object") return null
-
-      for (const [chave, valor] of Object.entries(metadata)) {
-        if (chave === META_KEY || !valor || typeof valor !== "object") continue
-
-        const chaveLower = chave.toLowerCase()
-        const candidatos = [valor, valor.ficha, valor.sheet, valor.character, valor.data].filter(
-          (obj) => obj && typeof obj === "object"
-        )
-
-        for (const obj of candidatos) {
-          if (
-            chaveLower.includes("nimb") ||
-            chaveLower.includes("ficha") ||
-            Array.isArray(obj.equipamentos) ||
-            Array.isArray(obj.ataques) ||
-            Array.isArray(obj.armas) ||
-            (obj.bag && typeof obj.bag === "object")
-          ) {
-            return obj
-          }
+    function extrairQuantidadeItem(item, nomeOriginal) {
+      const candidatos = [item.qtd, item.quantidade, item.quantity, item.count, item.amount]
+      for (const bruto of candidatos) {
+        if (bruto !== undefined && bruto !== null && bruto !== "") {
+          const num = Number(bruto)
+          if (Number.isFinite(num) && num > 0) return num
         }
       }
 
-      return null
+      const matchPrefixo = String(nomeOriginal || "").match(/^(\d+)\s*x\b/i)
+      if (matchPrefixo) return Number(matchPrefixo[1])
+
+      const matchSufixo = String(nomeOriginal || "").match(/(?:x|\()\s*(\d+)\s*\)?$/i)
+      if (matchSufixo) return Number(matchSufixo[1])
+
+      return 1
     }
 
-    function coletarListasDeItens(ficha) {
-      const listas = []
-      const adicionarSeArray = (val) => {
-        if (Array.isArray(val)) listas.push(val)
+    function pareceFichaRaiz(obj) {
+      return Boolean(
+        obj &&
+        typeof obj === "object" &&
+        (obj.bag || obj.atributos || obj.nivel !== undefined || obj.raca || obj.classe)
+      )
+    }
+
+    function coletarItensProfundos(raiz, visitados = new Set(), itens = [], profundidade = 0) {
+      if (!raiz || typeof raiz !== "object" || profundidade > 10 || visitados.has(raiz)) {
+        return itens
+      }
+      visitados.add(raiz)
+
+      if (Array.isArray(raiz)) {
+        for (const el of raiz) {
+          coletarItensProfundos(el, visitados, itens, profundidade + 1)
+        }
+        return itens
       }
 
-      adicionarSeArray(ficha.equipamentos)
-      adicionarSeArray(ficha.armas)
-      adicionarSeArray(ficha.inventario)
+      const nomeBruto = raiz.nome ?? raiz.name ?? raiz.titulo ?? raiz.label
+      if (typeof nomeBruto === "string" && nomeBruto.trim() && !pareceFichaRaiz(raiz)) {
+        itens.push({ nome: nomeBruto.trim(), obj: raiz })
+      }
 
-      if (ficha.bag && typeof ficha.bag === "object") {
-        if (Array.isArray(ficha.bag)) {
-          listas.push(ficha.bag)
-        } else {
-          for (const subLista of Object.values(ficha.bag)) {
-            adicionarSeArray(subLista)
-          }
+      for (const [chave, valor] of Object.entries(raiz)) {
+        if (chave === META_KEY || chave === ROOM_PROFILES_KEY) continue
+        if (valor && typeof valor === "object") {
+          coletarItensProfundos(valor, visitados, itens, profundidade + 1)
         }
       }
 
-      adicionarSeArray(ficha.ataques)
-      return listas
+      return itens
     }
 
-    function aplicarFichaNimb(ficha) {
+    function extrairNomePersonagem(raiz) {
+      if (!raiz || typeof raiz !== "object") return ""
+      if (pareceFichaRaiz(raiz) && typeof raiz.nome === "string") return raiz.nome.trim()
+      if (raiz.sheet && typeof raiz.sheet.nome === "string") return raiz.sheet.nome.trim()
+      if (raiz.ficha && typeof raiz.ficha.nome === "string") return raiz.ficha.nome.trim()
+      if (typeof raiz.nome === "string") return raiz.nome.trim()
+      if (typeof raiz.name === "string") return raiz.name.trim()
+      return ""
+    }
+
+    function temMetadadoNimb(metadata) {
+      if (!metadata || typeof metadata !== "object") return false
+      for (const chave of Object.keys(metadata)) {
+        const lower = chave.toLowerCase()
+        if (lower.includes("nimb") || lower.includes("ficha")) {
+          return true
+        }
+      }
+      return false
+    }
+
+    function aplicarDadosExtraidos(raiz) {
+      const itensEncontrados = coletarItensProfundos(raiz)
       const novasArmas = []
       const armasRegistradas = new Set()
       const novasMunicoes = {
@@ -876,57 +1071,50 @@
         chumbo_grosso: 0
       }
 
-      const possiveisListas = coletarListasDeItens(ficha)
       const palavrasArma = ["pistola", "mosquete", "arcabuz", "bacamarte", "espingarda", "revolver", "garrucha", "canhao"]
       const palavrasMunicao = ["bala", "balote", "chumbo", "cartucho", "municao"]
 
-      for (const lista of possiveisListas) {
-        for (const item of lista) {
-          if (!item || typeof item !== "object") continue
-          const nomeOriginal = String(item.nome || item.name || item.label || item.titulo || "").trim()
-          if (!nomeOriginal) continue
+      for (const { nome, obj } of itensEncontrados) {
+        const lower = normalizarTexto(nome)
+        const qtd = extrairQuantidadeItem(obj, nome)
+        const capCustomizada = extrairCapacidadeCustomizada(nome)
 
-          const lower = normalizarTexto(nomeOriginal)
-          const qtd = extrairQuantidadeItem(item)
-          const capCustomizada = extrairCapacidadeCustomizada(nomeOriginal)
+        if (palavrasMunicao.some((p) => lower.includes(p)) && capCustomizada === null) {
+          const tipo = classificarMunicaoT20(lower)
+          const ehPacote = lower.includes("pacote") || lower.includes("caixa")
 
-          if (palavrasMunicao.some((p) => lower.includes(p)) && capCustomizada === null) {
-            const tipo = classificarMunicaoT20(lower)
-            const ehPacote = lower.includes("pacote") || lower.includes("caixa")
-
-            if (ehPacote) {
-              const multiplicadores = {
-                bala_curta: 30,
-                bala_longa: 30,
-                bala_pesada: 10,
-                balote: 18,
-                chumbo_grosso: 18
-              }
-              novasMunicoes[tipo] = novasMunicoes[tipo] + qtd * multiplicadores[tipo]
-            } else {
-              novasMunicoes[tipo] = novasMunicoes[tipo] + qtd
+          if (ehPacote) {
+            const multiplicadores = {
+              bala_curta: 30,
+              bala_longa: 30,
+              bala_pesada: 10,
+              balote: 18,
+              chumbo_grosso: 18
             }
-            continue
+            novasMunicoes[tipo] = novasMunicoes[tipo] + qtd * multiplicadores[tipo]
+          } else {
+            novasMunicoes[tipo] = novasMunicoes[tipo] + qtd
           }
+          continue
+        }
 
-          const ehArmaFogo = capCustomizada !== null || palavrasArma.some((p) => lower.includes(p))
-          if (ehArmaFogo) {
-            const nomeLimpo = limparSufixoCapacidade(nomeOriginal)
-            const chaveUnica = normalizarTexto(nomeLimpo)
-            if (armasRegistradas.has(chaveUnica)) continue
-            armasRegistradas.add(chaveUnica)
+        const ehArmaFogo = capCustomizada !== null || palavrasArma.some((p) => lower.includes(p))
+        if (ehArmaFogo) {
+          const nomeLimpo = limparSufixoCapacidade(nome)
+          const chaveUnica = normalizarTexto(nomeLimpo)
+          if (armasRegistradas.has(chaveUnica)) continue
+          armasRegistradas.add(chaveUnica)
 
-            const cap = detectarCapacidade(nomeOriginal)
-            novasArmas.push({
-              id: crypto.randomUUID(),
-              nome: nomeLimpo || nomeOriginal,
-              tipo: classificarMunicaoT20(lower),
-              estilo: cap > 2 ? "tambor" : "pente",
-              acaoRecarga: detectarAcaoRecarga(lower),
-              capacidade: cap,
-              camaras: Array.from({ length: cap }, () => criarBalaPadrao())
-            })
-          }
+          const cap = detectarCapacidade(nome)
+          novasArmas.push({
+            id: crypto.randomUUID(),
+            nome: nomeLimpo || nome,
+            tipo: classificarMunicaoT20(lower),
+            estilo: cap > 2 ? "tambor" : "pente",
+            acaoRecarga: detectarAcaoRecarga(lower),
+            capacidade: cap,
+            camaras: Array.from({ length: cap }, () => criarBalaPadrao())
+          })
         }
       }
 
@@ -940,13 +1128,17 @@
         estado.armas = novasArmas
       }
 
-      return { achouMunicao, achouArma, nomeFicha: ficha.nome || ficha.name || "Personagem" }
+      return {
+        achouMunicao,
+        achouArma,
+        nomeFicha: extrairNomePersonagem(raiz) || tokenAtualNome || "Personagem"
+      }
     }
 
     document.getElementById("btn-sync-nimb").onclick = async () => {
       if (!obrPronto || !tokenAtualId) {
         if (obrPronto) {
-          await OBR.notification.show("Selecione um token no mapa primeiro!", "WARNING")
+          await OBR.notification.show("Clique em um token no mapa primeiro!", "WARNING")
         }
         return
       }
@@ -954,19 +1146,19 @@
       const itens = await OBR.scene.items.getItems([tokenAtualId])
       if (itens.length === 0) return
 
-      const dadosNimb = localizarDadosNimbNoToken(itens[0].metadata)
-      if (!dadosNimb) {
-        await OBR.notification.show("Nenhuma ficha do Nimb encontrada neste token. Use o botão JSON.", "WARNING")
+      const meta = itens[0].metadata || {}
+      const resultado = aplicarDadosExtraidos(meta)
+
+      if (resultado.achouArma || resultado.achouMunicao) {
+        await salvarEstado()
+        await OBR.notification.show(`Sincronizado com ${resultado.nomeFicha}!`)
         return
       }
 
-      const resultado = aplicarFichaNimb(dadosNimb)
-      await salvarEstado()
-
-      if (resultado.achouArma || resultado.achouMunicao) {
-        await OBR.notification.show(`Sincronizado com ${resultado.nomeFicha}!`)
+      if (temMetadadoNimb(meta)) {
+        await OBR.notification.show("A extensão do Nimb guarda apenas o link da ficha no token. Exporte no site do Nimb e use o botão JSON.", "WARNING")
       } else {
-        await OBR.notification.show(`Ficha de ${resultado.nomeFicha} lida, mas sem armas ou pacotes de munição.`, "WARNING")
+        await OBR.notification.show("Nenhuma ficha ou arma encontrada neste token. Use o botão JSON.", "WARNING")
       }
     }
 
@@ -977,60 +1169,84 @@
       try {
         const conteudo = await arquivo.text()
         const ficha = JSON.parse(conteudo)
-        const resultado = aplicarFichaNimb(ficha)
+        const resultado = aplicarDadosExtraidos(ficha)
+
+        if (!resultado.achouArma && !resultado.achouMunicao) {
+          if (obrPronto) {
+            await OBR.notification.show("JSON lido, mas não encontrei armas (/X) ou pacotes de munição.", "WARNING")
+          }
+          return
+        }
+
         await salvarEstado()
         if (obrPronto) {
-          await OBR.notification.show(`Ficha de ${resultado.nomeFicha} importada!`)
+          await OBR.notification.show(`Ficha de ${resultado.nomeFicha} importada! (${estado.armas.length} arma${estado.armas.length === 1 ? "" : "s"})`)
         }
       } catch (erro) {
         if (obrPronto) {
-          await OBR.notification.show("Erro ao ler JSON do Fichas de Nimb", "ERROR")
+          await OBR.notification.show("Erro ao ler o arquivo JSON.", "ERROR")
         }
+      } finally {
+        evento.target.value = ""
       }
     }
 
-    async function sincronizarComSelecao() {
-      const selecao = await OBR.player.getSelection()
-      const statusEl = document.getElementById("alvo-status")
-      const nimbEl = document.getElementById("nimb-status")
-
-      if (selecao && selecao.length > 0) {
-        tokenAtualId = selecao[0]
-        const itens = await OBR.scene.items.getItems([tokenAtualId])
-        if (itens.length > 0) {
-          const token = itens[0]
-          statusEl.textContent = `Token: ${token.name || "Selecionado"}`
-
-          const dadosNimb = localizarDadosNimbNoToken(token.metadata)
-          if (dadosNimb) {
-            const nomeFicha = dadosNimb.nome || dadosNimb.name || "Vinculada"
-            nimbEl.textContent = `Ficha Nimb detectada: ${nomeFicha}`
-            nimbEl.classList.remove("hidden")
-          } else {
-            nimbEl.classList.add("hidden")
-          }
-
-          if (token.metadata && token.metadata[META_KEY]) {
-            estado = token.metadata[META_KEY]
-          } else if (dadosNimb) {
-            aplicarFichaNimb(dadosNimb)
-            await salvarEstado()
-            return
-          }
-
-          renderizar()
-          return
+    async function vincularToken(tokenId, forcarRecarregar = false) {
+      const itens = await OBR.scene.items.getItems([tokenId])
+      if (itens.length === 0) {
+        if (tokenId === tokenAtualId) {
+          tokenAtualId = null
+          tokenAtualNome = ""
+          atualizarCabecalhoAlvo(false)
         }
+        return
       }
 
-      tokenAtualId = null
-      statusEl.textContent = "Modo local (selecione um token)"
-      nimbEl.classList.add("hidden")
-      const salvo = localStorage.getItem(META_KEY)
-      if (salvo) {
-        estado = JSON.parse(salvo)
+      const token = itens[0]
+      const mudouDeToken = tokenAtualId !== token.id
+      tokenAtualId = token.id
+      tokenAtualNome = token.name || "Selecionado"
+
+      const meta = token.metadata || {}
+      const nimbPresente = temMetadadoNimb(meta)
+      const nomeNimb = extrairNomePersonagem(meta)
+      atualizarCabecalhoAlvo(nimbPresente, nomeNimb)
+
+      if (!mudouDeToken && !forcarRecarregar) {
+        return
       }
+
+      if (meta[META_KEY]) {
+        estado = meta[META_KEY]
+        await salvarPerfilPorNome(tokenAtualNome, estado)
+        renderizar()
+        return
+      }
+
+      const perfis = await obterTodosPerfisSalvos()
+      const chaveNome = chavePerfilPorNome(tokenAtualNome)
+      if (chaveNome && perfis[chaveNome] && perfis[chaveNome].estado) {
+        estado = JSON.parse(JSON.stringify(perfis[chaveNome].estado))
+        await salvarEstado()
+        await OBR.notification.show(`Perfil de "${tokenAtualNome}" restaurado!`)
+        return
+      }
+
+      const resultadoNimb = aplicarDadosExtraidos(meta)
+      if (resultadoNimb.achouArma || resultadoNimb.achouMunicao) {
+        await salvarEstado()
+        await OBR.notification.show(`Armas de ${resultadoNimb.nomeFicha} carregadas!`)
+        return
+      }
+
       renderizar()
+    }
+
+    async function verificarSelecaoAtual() {
+      const selecao = await OBR.player.getSelection()
+      if (selecao && selecao.length > 0) {
+        await vincularToken(selecao[0], false)
+      }
     }
 
     const localSalvo = localStorage.getItem(META_KEY)
@@ -1041,9 +1257,29 @@
 
     OBR.onReady(async () => {
       obrPronto = true
-      await sincronizarComSelecao()
+      await atualizarBarraPerfis()
+      await verificarSelecaoAtual()
+
       OBR.player.onChange(() => {
-        sincronizarComSelecao()
+        verificarSelecaoAtual()
+      })
+
+      OBR.scene.items.onChange(async (itens) => {
+        if (!tokenAtualId || salvandoInternamente) return
+        const tokenAtualizado = itens.find((it) => it.id === tokenAtualId)
+        if (!tokenAtualizado) {
+          tokenAtualId = null
+          atualizarCabecalhoAlvo(false)
+          return
+        }
+        tokenAtualNome = tokenAtualizado.name || tokenAtualNome
+        atualizarCabecalhoAlvo(temMetadadoNimb(tokenAtualizado.metadata), extrairNomePersonagem(tokenAtualizado.metadata))
+
+        if (tokenAtualizado.metadata && tokenAtualizado.metadata[META_KEY]) {
+          estado = tokenAtualizado.metadata[META_KEY]
+          await salvarPerfilPorNome(tokenAtualNome, estado)
+          renderizar()
+        }
       })
     })
   </script>
